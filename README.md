@@ -5,7 +5,7 @@ Simulation d'une pelleteuse dans **NVIDIA Isaac Sim 4.5**, pilotée par **ROS 2 
 - 4 caméras fisheye **Leopard Imaging Owl** (AR0234, environ 200° de champ) montées aux coins de la tourelle, en vue d'une vue 360° ;
 - **calibration intrinsèque** de chaque caméra avec OpenCV, avec deux modèles : `cv2.fisheye` (Kannala-Brandt) et `cv2.omnidir` (Mei).
 
-![Environnement Isaac Sim](docs/environnement_isaac.png)
+![Environnement de simulation](docs/environnement.png)
 
 > Les scènes Isaac Sim (`.usd` / `.usda`) ne sont pas dans ce dépôt.
 
@@ -88,6 +88,10 @@ python3 verifier.py            # -> resultats/verif_<camera>.png
 - **`cv2.fisheye`** est compatible ROS (`camera_info` « equidistant »), mais il est limité à moins de 90° de l'axe. **`omnidir`** couvre tout le champ de l'objectif ; c'est ce modèle qu'on utilisera pour la vue 360°.
 
 ![Vérification](calibration/resultats/verif_avant_gauche.png)
+
+## Vue dans Isaac Sim
+
+![Interface Isaac Sim avec la cible de calibration](docs/environnement_isaac.png)
 
 ## Prochaines étapes
 - Calibration extrinsèque : position des 4 caméras entre elles et par rapport à la pelle.
