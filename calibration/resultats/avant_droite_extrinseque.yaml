@@ -1,0 +1,15 @@
+# Calibration extrinseque de avant_droite (calibration/calibrer_extrinseque.py)
+# Pose du repere OPTIQUE (x droite, y bas, z devant) dans upper_carriage.
+camera: avant_droite
+parent_frame: upper_carriage
+child_frame: cam_avant_droite_optical_calib
+translation: [1.337869, -2.327122, 1.000905]   # m
+rotation_xyzw: [-0.317139767, 0.638072864, -0.634217684, 0.300088851]
+rpy_xyz_deg: [-90.8842, -1.1067, -128.2325]
+rms_px: 0.5526
+nb_images: 33
+nb_coins: 568
+cible_sur_plaque: "rot   0 deg"
+pose_upper_depuis: "physx"
+erreur_vs_verite_deg: 0.1015
+erreur_vs_verite_cm: 0.941

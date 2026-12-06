@@ -24,7 +24,7 @@ import carb
 from omni.kit.scripting import BehaviorScript
 from pxr import Gf, UsdGeom
 
-ETAT = CHOIX = COURANT = None   # fixes dans on_init : <dossier de la scene>/calibration/auto/
+ETAT = CHOIX = COURANT = MESURES = None   # fixes dans on_init : <dossier de la scene>/calibration/auto/
 
 BASE = "/World/excavator/upper_carriage"
 CAMERAS = [("avant_gauche", "owl_02"), ("avant_droite", "owl_03"),
@@ -51,7 +51,57 @@ TESTS_RENDU = [
 SHADER = "/World/Looks/Mat_Charuco/Shader"
 
 
+# "general" : centre, bords, coins (1re collecte) ; "bords" : seulement 96-114 deg de l'axe,
+# la ou D etait extrapole (coins et cotes extremes de l'image) ;
+# "extrinseque" : cible a des poses CONNUES dans le repere upper_carriage (comme une cible
+# posee puis mesuree au tachymetre autour d'une vraie machine), ecrites dans
+# poses_extrinseque.json, pour calibrer la position/orientation de chaque camera.
+COLLECTE = "extrinseque"
+POSES_EXTRINSEQUE = 40     # poses par camera en mode "extrinseque"
+
+
 def planifier_poses():
+    if COLLECTE == "bords":
+        return planifier_bords()
+    if COLLECTE == "extrinseque":
+        return planifier_extrinseque()
+    return planifier_general()
+
+
+def planifier_extrinseque():
+    """Cible entiere dans le champ (jusqu'a ~70 deg de l'axe), distances et inclinaisons
+    variees : chaque pose donne 24 points 3D connus dans le repere upper_carriage."""
+    rnd = random.Random(31)
+    poses = []
+    for az in (-60, -30, 0, 30, 60):
+        for el in (-20, 5, 30):
+            poses.append((az + rnd.uniform(-8, 8), el + rnd.uniform(-5, 5), rnd.uniform(3.0, 4.5),
+                          rnd.uniform(-35, 35), rnd.uniform(-35, 35)))
+    while len(poses) < POSES_EXTRINSEQUE:
+        poses.append((rnd.uniform(-70, 70), rnd.uniform(-25, 40), rnd.uniform(2.8, 5.0),
+                      rnd.uniform(-40, 40), rnd.uniform(-40, 40)))
+    rnd.shuffle(poses)
+    return poses
+
+
+def planifier_bords():
+    """Cible a theta = 96..114 deg de l'axe optique, dans les directions psi ou le capteur
+    voit encore : cotes (psi ~ 0 / 180 deg) et diagonales vers les coins (psi ~ +-16, +-32 deg).
+    psi = direction dans l'image (0 = droite, 90 = haut)."""
+    rnd = random.Random(7)
+    poses = []
+    for theta in (96, 102, 108, 114):
+        for psi in (0, 16, -16, 32, -32, 180, 164, 196, 148, 212):
+            t, p = math.radians(theta), math.radians(psi)
+            x, y, z = math.sin(t) * math.cos(p), math.sin(t) * math.sin(p), math.cos(t)
+            az = math.degrees(math.atan2(x, z))
+            el = math.degrees(math.asin(y))
+            poses.append((az, el, rnd.uniform(3.0, 4.5), rnd.uniform(-20, 20), rnd.uniform(-20, 20)))
+    rnd.shuffle(poses)
+    return poses
+
+
+def planifier_general():
     """Liste fixe (graine constante) de poses : (az, el, dist, tilt_x, tilt_y)."""
     rnd = random.Random(2026)
     poses = []
@@ -75,8 +125,9 @@ class CharucoMover(BehaviorScript):
         ici = os.path.join(scene, "calibration", "auto")
         ETAT = os.path.join(ici, "etat.json")
         CHOIX = os.path.join(ici, "rendu_choisi.json")
-        global COURANT
+        global COURANT, MESURES
         COURANT = os.path.join(ici, "courant.json")
+        MESURES = os.path.join(ici, "poses_extrinseque.json")
         self._origine_rendu = {}
         # meme horloge que les images ROS2 (noeud ReadSimTime) : temps de simulation Isaac
         try:
@@ -93,6 +144,7 @@ class CharucoMover(BehaviorScript):
         self._planning = []
         self._index = -1
         self._attente_depuis = None
+        self._mesures = {"poses": {}, "cameras": {}}
 
     # ---------- outils ----------
     def _camera_matrix(self, owl):
@@ -132,6 +184,40 @@ class CharucoMover(BehaviorScript):
         xf.AddTranslateOp(UsdGeom.XformOp.PrecisionDouble).Set(Gf.Vec3d(centre))
         xf.AddOrientOp(UsdGeom.XformOp.PrecisionDouble).Set(Gf.Quatd(quat))
         xf.AddScaleOp(UsdGeom.XformOp.PrecisionDouble).Set(Gf.Vec3d(TAILLE[0], TAILLE[1], 1.0))
+
+    @staticmethod
+    def _lignes(M):
+        """Gf.Matrix4d -> 16 nombres (convention USD : lignes, translation sur la 4e ligne)."""
+        return [float(M[i][j]) for i in range(4) for j in range(4)]
+
+    def _pose_physx(self):
+        """Pose reelle (PhysX) de upper_carriage : position xyz + quaternion xyzw, ou None."""
+        try:
+            from omni.physx import get_physx_interface
+            r = get_physx_interface().get_rigidbody_transformation(BASE)
+            if r and r.get("ret_val"):
+                return {"position": [float(v) for v in r["position"]],
+                        "rotation_xyzw": [float(v) for v in r["rotation"]]}
+        except Exception as exc:
+            carb.log_warn(f"[calibration] pose PhysX indisponible ({exc})")
+        return None
+
+    def _mesurer(self, p):
+        """Releve 'tachymetre' : pose de la plaque et de upper_carriage au moment de la pose k.
+        Verite terrain des cameras enregistree une fois (pour VERIFIER, pas pour calibrer)."""
+        upper = UsdGeom.Xformable(self.stage.GetPrimAtPath(BASE)).ComputeLocalToWorldTransform(0)
+        plaque = UsdGeom.Xformable(self.prim).ComputeLocalToWorldTransform(0)
+        self._mesures["poses"][str(p["k"])] = {
+            "camera": p["camera"], "plaque_monde": self._lignes(plaque),
+            "upper_monde": self._lignes(upper), "upper_physx": self._pose_physx()}
+        if p["camera"] not in self._mesures["cameras"]:
+            self._mesures["cameras"][p["camera"]] = {
+                "owl": p["owl"], "camera_monde": self._lignes(self._camera_matrix(p["owl"])),
+                "upper_monde": self._lignes(upper)}
+        tmp = MESURES + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(dict(self._mesures, taille_plaque=TAILLE, convention="USD lignes (p' = p * M)"), f)
+        os.replace(tmp, MESURES)
 
     def _ranger(self):
         self._appliquer(Gf.Vec3d(0, -60, 0.8), Gf.Quatd(1, 0, 0, 0))
@@ -260,6 +346,8 @@ class CharucoMover(BehaviorScript):
             if not ok:
                 self._ranger()
             p["placee"] = ok
+            if ok and COLLECTE == "extrinseque":
+                self._mesurer(p)
             self._signaler("collecte" if ok else "saut", k, p["camera"])
 
     def _demarrer_collecte(self, t, choix):

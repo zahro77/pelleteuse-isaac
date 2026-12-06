@@ -29,7 +29,9 @@ ICI = os.path.dirname(os.path.abspath(__file__))
 ETAT = os.path.join(ICI, "etat.json")
 CHOIX = os.path.join(ICI, "rendu_choisi.json")
 COURANT = os.path.join(ICI, "courant.json")
-SORTIE = os.path.join(ICI, "..", "images_auto")
+import sys
+# dossier de sortie : 1er argument (ex. images_bords), images_auto par defaut
+SORTIE = os.path.join(ICI, "..", sys.argv[1] if len(sys.argv) > 1 else "images_auto")
 CAMERAS = ["avant_gauche", "avant_droite", "arriere_gauche", "arriere_droite"]
 
 DELAI = 0.15              # s (temps des images) a ignorer apres chaque deplacement

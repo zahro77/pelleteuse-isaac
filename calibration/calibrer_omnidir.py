@@ -47,7 +47,8 @@ def calibrer(obj, img):
 
 
 def traiter(camera):
-    fichiers = sorted(glob.glob(f"{DOSSIER}/{camera}/*.png"))
+    # images generales + images ciblees sur les bords/coins (si la collecte "bords" existe)
+    fichiers = sorted(glob.glob(f"{DOSSIER}/{camera}/*.png")) + sorted(glob.glob(f"images_bords/{camera}/*.png"))
     obj, img, noms = [], [], []
     for f in fichiers:
         r = detecter_tout(f)

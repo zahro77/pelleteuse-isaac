@@ -29,3 +29,6 @@ __pycache__/
 /calibration/auto/rendu_choisi.json
 /calibration/auto/*.tmp
 /calibration/auto/collecte.log
+/calibration/images_extrinseque/rates/
+/calibration/images_bords/
+/calibration/auto/*.log

@@ -1,0 +1,24 @@
+%YAML:1.0
+---
+modele: omnidir_mei_opencv
+largeur: 960
+hauteur: 600
+K: !!opencv-matrix
+   rows: 3
+   cols: 3
+   dt: d
+   data: [ 4.2208766322246754e+02, 0., 4.7291465028019405e+02, 0.,
+       4.2190706490416704e+02, 3.0776385797101733e+02, 0., 0., 1. ]
+xi: !!opencv-matrix
+   rows: 1
+   cols: 1
+   dt: d
+   data: [ 8.5200401131107228e-01 ]
+D: !!opencv-matrix
+   rows: 1
+   cols: 4
+   dt: d
+   data: [ -1.2368277134574382e-01, 8.0867470863692659e-03,
+       -2.8594385004047625e-04, 2.9164345550609195e-04 ]
+rms_px: 6.3279942083703022e-01
+nb_images: 47
