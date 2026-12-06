@@ -1,0 +1,31 @@
+# Depot = code ROS2 (teleop), outils, calibration des cameras et ses images.
+# Tout le reste du workspace (scenes Isaac .usd/.usda, build colcon, caches) est ignore.
+
+# 1) on ignore tout a la racine...
+/*
+# 2) ...sauf ces elements
+!/.gitignore
+!/README.md
+!/docs/
+!/src/
+!/calibration/
+!/tools/
+!/people/
+
+# Scenes et calques Isaac Sim : jamais dans le depot
+*.usd
+*.usda
+*.usdc
+
+# Python
+__pycache__/
+*.pyc
+
+# Calibration : essais rates et fichiers temporaires de la collecte automatique
+/calibration/essais/
+/calibration/images_auto/rates/
+/calibration/auto/etat.json
+/calibration/auto/courant.json
+/calibration/auto/rendu_choisi.json
+/calibration/auto/*.tmp
+/calibration/auto/collecte.log

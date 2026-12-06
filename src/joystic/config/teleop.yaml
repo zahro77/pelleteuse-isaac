@@ -1,0 +1,17 @@
+excavator_teleop:
+  ros__parameters:
+    mode: "position"        # "position" (reste en place) ou "velocity"
+    rate_hz: 30.0
+    joint_speed: 0.5        # vitesse des joints du bras (touche maintenue)
+    track_speed: 1.0        # vitesse des chenilles
+    position_limit: 3.14    # borne des consignes en mode position
+    inverted: [""]          # ex: ["swing", "claw_2"] pour inverser un sens
+    # commande -> joint lu sur /excavator/joint_states (position de depart des consignes)
+    joint_map:
+      - "boom:revolute_lift"
+      - "stick:revolute_tilt"
+      - "tool:revolute_tool"
+      - "swing:revolute_carriage"
+      - "gripper_rotate:revolute_gripper"
+      - "claw_1:revolute_claw_1"
+      - "claw_2:revolute_claw_2"

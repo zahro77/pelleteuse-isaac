@@ -1,0 +1,19 @@
+%YAML:1.0
+---
+modele: fisheye_kannala_brandt_opencv
+largeur: 960
+hauteur: 600
+K: !!opencv-matrix
+   rows: 3
+   cols: 3
+   dt: d
+   data: [ 2.2872719839461806e+02, 0., 4.7444535577808466e+02, 0.,
+       2.2855339309536029e+02, 3.0897172116071948e+02, 0., 0., 1. ]
+D: !!opencv-matrix
+   rows: 4
+   cols: 1
+   dt: d
+   data: [ 5.0149515105926225e-02, 3.0016019463653617e-02,
+       -1.8965939478661185e-02, 4.5770022709519650e-03 ]
+rms_px: 5.1557680446857879e-01
+nb_images: 37
