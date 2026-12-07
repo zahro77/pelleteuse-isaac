@@ -32,3 +32,4 @@ __pycache__/
 /calibration/images_extrinseque/rates/
 /calibration/images_bords/
 /calibration/auto/*.log
+/calibration/images_extrinseque/test_rendu_*.png

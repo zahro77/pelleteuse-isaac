@@ -1,51 +1,213 @@
-# Pelleteuse Isaac Sim + ROS 2 : téléopération et calibration de caméras fisheye
+# Pelleteuse Isaac Sim + ROS 2 : vue 360° avec 4 caméras fisheye
 
-Simulation d'une pelleteuse dans **NVIDIA Isaac Sim 4.5**, pilotée par **ROS 2 Humble** :
-- téléopération au clavier (fenêtre Qt) ;
-- 4 caméras fisheye **Leopard Imaging Owl** (AR0234, environ 200° de champ) montées aux coins de la tourelle, en vue d'une vue 360° ;
-- **calibration intrinsèque** de chaque caméra avec OpenCV, avec deux modèles : `cv2.fisheye` (Kannala-Brandt) et `cv2.omnidir` (Mei) ;
-- **calibration extrinsèque** des 4 caméras par rapport à la tourelle (`upper_carriage`) ;
-- paquet ROS 2 `calibration` : images redressées (perspective, panorama, cylindrique) visibles dans RViz2, TF calibrées, **stabilisation de l'horizon** avec une IMU.
+Ce projet simule une pelleteuse dans **NVIDIA Isaac Sim 4.5**, pilotée avec **ROS 2 Humble**.
+Le but : donner au conducteur une **vue à 360° autour de la machine**, construite à partir de 4 caméras fisheye fixées sur la tourelle.
+
+Ce qui fonctionne aujourd'hui :
+1. la **téléopération** de la pelle au clavier ;
+2. la **calibration intrinsèque** de chaque caméra (corriger la déformation du fisheye) ;
+3. la **calibration extrinsèque** (savoir où est chaque caméra sur la tourelle, au centimètre près) ;
+4. les **vues panoramiques** de chaque caméra, avec l'horizon gardé droit par une **IMU** quand la pelle penche ;
+5. le **stitching** : les 4 caméras assemblées en **une seule vue 360°** ;
+6. une **interface Qt** pour regarder une fenêtre de 120° de cette vue et la faire tourner de 5° en 5°.
 
 ![Environnement de simulation](docs/environnement.png)
 
 > Les scènes Isaac Sim (`.usd` / `.usda`) ne sont pas dans ce dépôt.
 
-## Contenu
+---
 
-| Dossier | Contenu |
+## 1. Les 4 caméras
+
+Quatre caméras fisheye **Leopard Imaging Owl** (capteur AR0234, environ 200° de champ) sont posées aux quatre coins de la tourelle.
+Chacune voit presque une demi-sphère, ce qui crée de grandes zones de recouvrement entre deux caméras voisines (76 à 107° à l'horizon). C'est grâce à ces recouvrements que le stitching est possible.
+
+| Caméra | Position sur la tourelle (x, y, z) | Regarde vers |
+|---|---|---|
+| Avant gauche | (2,59 ; 2,25 ; 0,45) m | +33° (avant, côté gauche) |
+| Avant droite | (1,34 ; −2,33 ; 1,00) m | −38° (avant, côté droit) |
+| Arrière gauche | (−4,86 ; 2,32 ; 1,64) m | +127° (arrière, côté gauche) |
+| Arrière droite | (−4,89 ; −2,33 ; 1,65) m | −141° (arrière, côté droit) |
+
+Les images brutes, telles qu'elles sortent des caméras (960×600) :
+
+![Images brutes des 4 caméras](docs/cameras_brutes.jpg)
+
+---
+
+## 2. Calibration intrinsèque : corriger la déformation du fisheye
+
+Un fisheye courbe les lignes droites. Pour les redresser, il faut connaître précisément l'objectif de chaque caméra : focale, centre optique, distorsion.
+
+**Comment :**
+- On filme une **cible ChArUco** (damier avec des codes) de 4,9 × 3,5 m dans des dizaines de positions.
+- Dans Isaac, la cible est déplacée **automatiquement** devant chaque caméra : centre, bords, coins, inclinaisons. **182 images** au total.
+- OpenCV retrouve les coins du damier dans chaque image et en déduit les paramètres de l'objectif.
+
+![La cible de calibration dans Isaac Sim](docs/environnement_isaac.png)
+
+![Détection de la cible](calibration/detection.png)
+
+Deux modèles ont été testés :
+- **`cv2.fisheye`** est compatible ROS, mais limité à moins de 90° de l'axe.
+- **`cv2.omnidir`** (modèle de Mei) couvre **tout le champ** de l'objectif. C'est celui qu'on utilise pour la suite.
+
+| Caméra | fx / (1+ξ) | cx | cy | Erreur (RMS) |
+|---|---|---|---|---|
+| Avant gauche | 228,3 | 477,2 | 298,6 | 0,63 px |
+| Avant droite | 224,9 | 466,5 | 303,4 | 0,62 px |
+| Arrière gauche | 227,9 | 472,9 | 307,8 | 0,63 px |
+| Arrière droite | 225,7 | 466,8 | 296,3 | 0,59 px |
+
+**Résultat :** une fois redressées, les lignes droites de la cible sont droites à **0,05° près**, jusqu'à environ 100° de l'axe.
+
+Sur la planche ci-dessous, en haut à gauche l'image brute, puis les versions redressées en perspective et en panorama :
+
+![Vérification de la calibration](calibration/resultats/verif_avant_gauche.png)
+
+---
+
+## 3. Calibration extrinsèque : où est chaque caméra ?
+
+Pour assembler les 4 images, il faut savoir exactement **où est chaque caméra et dans quelle direction elle regarde** par rapport à la tourelle (`upper_carriage`).
+
+Les positions « du plan » (TF nominales) ne suffisent pas. Chaque caméra a une petite erreur de montage, simulée de 0,5 à 1,6°. Une erreur de 2° suffit à décaler les images aux coutures.
+
+**Comment :** on fait comme sur un vrai chantier, où l'on pose une cible et on la relève au tachymètre.
+1. Isaac pose la cible à 40 positions **connues** autour de chaque caméra.
+2. On connaît donc la position 3D de chaque coin du damier sur la tourelle.
+3. On cherche la pose de caméra qui fait retomber tous ces coins au bon pixel dans les images.
+
+| Caméra | Erreur de la calibration | Erreur des TF du plan |
+|---|---|---|
+| Avant gauche | **0,07° / 0,7 cm** | 1,72° / 0,0 cm |
+| Avant droite | **0,10° / 0,9 cm** | 1,68° / 0,0 cm |
+| Arrière gauche | **0,25° / 1,5 cm** | 2,06° / 5,8 cm |
+| Arrière droite | **0,18° / 1,0 cm** | 3,59° / 11,5 cm |
+
+La calibration est **10 à 20 fois plus juste** que les positions du plan. Les résultats sont dans `src/calibration/config/extrinseque/<camera>.yaml`.
+
+---
+
+## 4. Vues panoramiques de chaque caméra (+ IMU)
+
+Avec la calibration intrinsèque, chaque caméra est redressée en **panorama** :
+- l'horizon et les verticales sont droits ;
+- tout le champ de l'objectif est conservé.
+
+![Vues panoramiques des 4 caméras](docs/cameras_panoramiques.jpg)
+
+**Stabilisation avec l'IMU :** quand la pelle monte sur une bosse ou penche, les caméras penchent avec elle et l'horizon devient oblique.
+- Une **IMU** sur la tourelle (`/excavator/imu`) donne l'inclinaison.
+- Elle est ajoutée dans le graphe des caméras d'Isaac, donc avec la même horloge que les images.
+- Pour chaque image, la table de redressement est recalculée en ~3 ms, et l'horizon reste à niveau.
+
+---
+
+## 5. Vue 360° : le stitching des 4 caméras
+
+Le paquet `vue_360` assemble les 4 caméras en **une seule image à 360°**, vue depuis un « œil virtuel » placé au centre de la pelle, à 1,5 m du sol.
+
+![Vue 360° assemblée](docs/vue_360.jpg)
+
+**Comment ça marche, simplement :**
+1. **Une table précalculée.** Pour chaque pixel du 360°, on calcule une fois pour toutes quelle caméra le voit le mieux et quel pixel de son image brute lire. On utilise les deux calibrations : l'extrinsèque pour trouver la caméra, l'intrinsèque pour trouver le pixel. En temps réel, il ne reste qu'un seul `cv2.remap` pour les 4 caméras.
+2. **La pelle reste visible.** La flèche, le balancier et la pince sont modélisés par des boîtes 3D, mesurées dans la scène et placées avec les TF de chaque pièce. Chaque partie de la pelle est prise dans la caméra qui la voit vraiment, et la table est mise à jour quand la flèche bouge.
+3. **Les coutures s'adaptent à la distance.** Deux caméras voisines sont espacées de 5 à 7 m. Un objet proche n'apparaît donc pas au même endroit dans les deux, et il pourrait disparaître ou se dédoubler à la couture. Dans chaque zone de recouvrement, le nœud compare les deux caméras (stéréo) et estime la distance des objets, de 6 m à l'infini, deux fois par seconde. La couture est recalculée à cette distance.
+
+Les montagnes sont une image de ciel (HDRI) posée à l'infini : elles servent de repère lointain pour l'alignement.
+
+Image de contrôle, avec une couleur par caméra (le magenta marque les parties de la pelle qu'aucune caméra ne voit) :
+
+![Coutures du stitching](docs/vue_360_coutures.jpg)
+
+---
+
+## 6. Interface Qt
+
+L'interface affiche une **fenêtre de 120°** prise dans la vue 360°. On la fait tourner avec les flèches.
+
+![Interface Qt : vue avant 120°](docs/interface_qt_avant_120.jpg)
+
+| Action | Bouton | Clavier |
+|---|---|---|
+| Tourner de 5° | ◀ 5° / 5° ▶ (maintenir pour répéter) | ← / → |
+| Tourner de 1° | | Maj + ← / → |
+| Aller à une direction | Avant, Gauche, Arrière, Droite | A, G, R, D |
+| Zoom (champ de 30 à 180°) | curseur « Champ » | + / − |
+| Quitter | | Échap ou Q |
+
+En haut, une échelle de cap indique où l'on regarde. À droite, une mini-carte vue de dessus montre la pelle, les 4 caméras et le cône regardé.
+
+| Vue gauche, 120° | Vue arrière, zoom 60° |
 |---|---|
-| `src/joystic/` | Paquet ROS 2 de téléopération clavier (PyQt5) |
-| `src/calibration/` | Paquet ROS 2 : nœuds `calibration_intrinseque` et `calibration_extrinseque`, paramètres dans `config/` |
-| `calibration/` | Scripts de calibration (hors ROS), images et résultats |
-| `calibration/auto/` | Collecte automatique des images dans Isaac : script qui déplace la cible et nœud ROS 2 qui enregistre les images |
-| `calibration/images_auto/` | **182 images** de calibration (960×600) des 4 caméras, avec `journal.csv` (pose de la cible et nombre de coins détectés) |
-| `calibration/images_extrinseque/` | Images de la calibration extrinsèque (cible à des poses connues) |
-| `calibration/auto/poses_extrinseque.json` | Relevé des poses de la cible dans le repère `upper_carriage` (le « tachymètre ») |
-| `calibration/resultats/` | Paramètres intrinsèques et extrinsèques de chaque caméra (`.yaml`) et planches de vérification |
-| `tools/` | Générateurs des calques Isaac (défauts réalistes des caméras, physique d'engin lourd) |
-| `people/` | Comportement des ouvriers animés (omni.anim.people) |
-| `docs/` | Images de présentation |
+| ![Vue gauche](docs/interface_qt_gauche_120.jpg) | ![Vue arrière zoomée](docs/interface_qt_arriere_60.jpg) |
 
-## Aide-mémoire : toutes les commandes
+---
 
-À taper dans **chaque nouveau terminal** avant les commandes `ros2` :
+## 7. Limite actuelle : les personnes sont trop petites
+
+Dans la vue 360°, les ouvriers (entre 13 et 41 m de la pelle) apparaissent **minuscules et flous**, même en zoomant.
+
+**Le stitching n'est pas en cause : c'est la résolution des caméras.**
+- Les vraies caméras Owl (AR0234) font **1920×1200**. Dans la simulation, elles ont été **réduites à 960×600**, car la carte graphique (**RTX 5060 Laptop, 8 Go**) ne suit pas avec 4 caméras en pleine résolution, Isaac Sim et la physique en même temps.
+- Un fisheye répartit ~200° sur 960 pixels, soit **environ 5 pixels par degré**.
+- Un ouvrier à 20 m ne fait donc qu'**environ 25 pixels de haut** dans l'image brute. Aucun traitement ne peut recréer le détail qui n'a pas été capté. Le zoom de l'interface agrandit, mais ne rend pas plus net.
+
+![Un ouvrier dans l'image brute](docs/resolution_ouvrier.jpg)
+
+**Solutions :**
+- **Repasser en 1920×1200** (sur un GPU plus puissant, ou avec moins de calculs dans Isaac). C'est deux fois plus de pixels en largeur et en hauteur, donc un ouvrier deux fois plus grand. Il faudra refaire la calibration intrinsèque, mais la collecte est automatique.
+- Pour la **détection de personnes (YOLO)** : travailler sur chaque caméra redressée séparément, jamais sur la vue 360° assemblée, puis reporter les détections dans la vue 360°.
+
+**Autres limites connues :**
+- Le sol à moins de ~4,5 m de la pelle n'est pas visible : les caméras regardent à l'horizontale. Les incliner de ~25° vers le bas couvrirait cette zone, la plus dangereuse.
+- La distance aux coutures n'est estimée qu'au-delà de 6 m.
+- Les coutures sont nettes (pas encore de fondu) et les couleurs ne sont pas harmonisées entre caméras.
+
+---
+
+## 8. Téléopération
+
+```bash
+ros2 launch joystic teleop.launch.py
+```
+
+| Touches | Commande |
+|---|---|
+| Z / S | flèche (boom) |
+| Q / D | rotation de la tourelle |
+| A / R | balancier (stick) |
+| W / X | outil |
+| C / V | rotation de la pince |
+| F / G, H / J, B / N | griffes 1, 2, les deux |
+| Flèches | chenilles (avancer, reculer, tourner) |
+| + / − | vitesse |
+| Espace | arrêt d'urgence |
+
+Chaque articulation **garde sa position** quand on relâche la touche.
+
+---
+
+## 9. Aide-mémoire : toutes les commandes
+
+### Dans chaque nouveau terminal
 ```bash
 source /opt/ros/humble/setup.bash
 source ~/pelle_ws/install/setup.bash
 ```
-(ou une fois pour toutes : `echo "source ~/pelle_ws/install/setup.bash" >> ~/.bashrc`)
+Pour ne plus avoir à le faire : `echo "source ~/pelle_ws/install/setup.bash" >> ~/.bashrc`
 
-### Compiler le workspace
+### Compiler
 ```bash
 cd ~/pelle_ws
 colcon build                                   # tous les paquets
-colcon build --packages-select calibration     # un seul paquet
+colcon build --packages-select vue_360         # un seul paquet
 source install/setup.bash
 ```
 
 ### Isaac Sim
-Ouvrir `pelleteuse.usd`, choisir **RTX - Real-Time**, puis **Play**. Les caméras, l'IMU, `/clock` et les commandes de la pelle sont publiés dès le Play.
+Ouvrir `pelleteuse.usd`, choisir **RTX - Real-Time**, puis **Play**. Les caméras, l'IMU, les TF, `/clock` et les commandes de la pelle sont publiés dès le Play.
 Après une modification d'un calque `.usda` : **Stop → File → Reopen (Don't Save) → Play**.
 
 ### Téléopération
@@ -53,7 +215,15 @@ Après une modification d'un calque `.usda` : **Stop → File → Reopen (Don't 
 ros2 launch joystic teleop.launch.py
 ```
 
-### Images redressées (calibration intrinsèque) dans RViz2
+### Vue 360° et interface Qt
+```bash
+ros2 launch vue_360 vue_360.launch.py                    # stitching + interface Qt
+ros2 launch vue_360 vue_360.launch.py interface:=false   # stitching seul (affichage RViz2)
+ros2 run vue_360 interface_360.py                        # interface seule
+```
+Dans RViz2 : `/excavator/vue_360/panorama` (vue 360°), `/excavator/vue_360/coutures` (une couleur par caméra), `/excavator/vue_360/dessus` (vue de dessus).
+
+### Vues redressées de chaque caméra (RViz2)
 ```bash
 ros2 launch calibration calibration_intrinseque.launch.py                                      # 4 caméras, perspective 120°
 ros2 launch calibration calibration_intrinseque.launch.py projection:=panorama                 # tout le champ
@@ -63,17 +233,18 @@ ros2 launch calibration calibration_intrinseque.launch.py camera:=avant_gauche c
 ```
 Dans RViz2 : ajouter un affichage **Image** sur `/excavator/cameras/<camera>/image_rect`.
 
-### TF calibrées (calibration extrinsèque) dans RViz2
+### Positions calibrées des caméras (TF dans RViz2)
 ```bash
 ros2 launch calibration calibration_extrinseque.launch.py
 ```
-Dans RViz2 : Fixed Frame `upper_carriage`, ajouter l'affichage **TF**. Les repères calibrés `cam_<camera>_optical_calib` apparaissent à côté des repères nominaux `cam_<camera>_optical`.
+Dans RViz2 : Fixed Frame `upper_carriage`, ajouter l'affichage **TF**. Les repères calibrés `cam_<camera>_optical_calib` apparaissent à côté des repères du plan `cam_<camera>_optical`.
 
 ### Vérifications utiles
 ```bash
 rviz2
 ros2 topic list
 ros2 topic hz /excavator/cameras/avant_gauche/image_raw
+ros2 topic hz /excavator/vue_360/panorama
 ros2 topic echo /excavator/imu --once
 ros2 topic info /excavator/cameras/avant_gauche/image_rect -v    # doit avoir 1 seul éditeur
 ros2 run tf2_ros tf2_echo upper_carriage cam_avant_gauche_optical_calib
@@ -91,7 +262,7 @@ cp resultats/*_omnidir.yaml ../src/calibration/config/intrinseque/   # après un
 cd ~/pelle_ws && colcon build --packages-select calibration
 ```
 
-### Collecte automatique des images (Isaac + ROS 2)
+### Collecte automatique des images de calibration (Isaac + ROS 2)
 1. Choisir le mode dans `calibration/auto/charuco_mover.py` : `COLLECTE = "general"` (intrinsèque), `"bords"` (bords et coins de l'image) ou `"extrinseque"`.
 2. Le calque `calibration_auto.usda` doit être dans les subLayers de `pelleteuse.usd`.
 3. Lancer le collecteur (argument = dossier de sortie dans `calibration/`) :
@@ -99,139 +270,36 @@ cd ~/pelle_ws && colcon build --packages-select calibration
 cd ~/pelle_ws/calibration/auto
 python3 -u collecte_auto.py images_auto            # ou images_bords, images_extrinseque
 ```
-4. Dans Isaac : Reopen puis **Play**. La collecte s'arrête seule (phase « fini »), avec un bilan par caméra.
+4. Dans Isaac : Reopen puis **Play**. La collecte s'arrête seule, avec un bilan par caméra.
 
-## Téléopération (`src/joystic`)
-
+### Re-mesurer la pelle pour le stitching (après une modification de la scène)
 ```bash
-cd ~/pelle_ws && colcon build && source install/setup.bash
-ros2 launch joystic teleop.launch.py
+cd ~/pelle_ws/src/vue_360/scripts
+LD=$(ls -d ~/isaacsim-4.5/extscache/omni.usd.libs-*/ | head -1)
+PYTHONPATH=$LD LD_LIBRARY_PATH=$LD/bin:$LD ~/isaacsim-4.5/kit/python/bin/python3 mesurer_pelle.py ~/pelle_ws/pelleteuse.usd ../config/pelle.yaml
 ```
 
-| Touches | Commande |
+---
+
+## 10. Contenu du dépôt
+
+| Dossier | Contenu |
 |---|---|
-| Z / S | flèche (boom) |
-| Q / D | rotation de la tourelle |
-| A / R | balancier (stick) |
-| W / X | outil |
-| C / V | rotation de la pince |
-| F / G, H / J, B / N | griffes 1, 2, les deux |
-| Flèches | chenilles (avancer, reculer, tourner) |
-| + / − | vitesse |
-| Espace | arrêt d'urgence |
+| `src/joystic/` | Paquet ROS 2 de téléopération au clavier (PyQt5) |
+| `src/calibration/` | Paquet ROS 2 : vues redressées (perspective, panorama, cylindrique), stabilisation IMU, TF calibrées |
+| `src/vue_360/` | Paquet ROS 2 : stitching des 4 caméras (`stitching_360.py`, `geometrie.py`, `profondeur.py`) et interface Qt (`interface_360.py`) |
+| `src/vue_360/config/` | Réglages de la vue 360° (`vue_360.yaml`) et dimensions de la pelle (`pelle.yaml`) |
+| `calibration/` | Scripts de calibration (hors ROS), images et résultats |
+| `calibration/auto/` | Collecte automatique : script Isaac qui déplace la cible, nœud ROS 2 qui garde les meilleures images |
+| `calibration/images_auto/` | 182 images de calibration intrinsèque des 4 caméras |
+| `calibration/images_extrinseque/` | Images de la calibration extrinsèque (cible à des positions connues) |
+| `calibration/resultats/` | Paramètres de chaque caméra (`.yaml`) et planches de vérification |
+| `tools/` | Générateurs des calques Isaac (défauts réalistes des caméras, physique d'engin lourd) |
+| `people/` | Comportement des ouvriers animés |
+| `docs/` | Images du README |
 
-Mode position : chaque articulation **garde sa position** quand on relâche la touche.
-
-## Calibration intrinsèque
-
-### Cible
-ChArUco **7×5 cases**, dictionnaire `DICT_4X4_50`, case de 0,70 m, code de 0,525 m, sur une plaque de 4,9 × 3,5 m dans Isaac.
-L'image de la cible est `calibration/auto/cible_7x5_4x4.png`.
-
-```python
-dico  = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
-cible = cv2.aruco.CharucoBoard_create(7, 5, 0.70, 0.525, dico)
-```
-
-### Scripts (`calibration/`)
-
-| Script | Rôle |
-|---|---|
-| `creer_charuco.py` | Génère une image de cible ChArUco |
-| `capture.py` | Capture manuelle d'images depuis un topic ROS 2 (touche Espace) |
-| `auto/charuco_mover.py` | (Isaac) déplace la cible devant chaque caméra : centre, bords, coins, inclinaisons |
-| `auto/collecte_auto.py` | (ROS 2) garde la meilleure image de chaque pose |
-| `detecter.py` | Détection des codes et des coins sur une image, avec dessin |
-| `calibrer.py` | Calibration `cv2.fisheye` (K, D = k1..k4), sur les coins à moins de ~82° de l'axe |
-| `calibrer_omnidir.py` | Calibration `cv2.omnidir` (K, ξ, D = k1, k2, p1, p2), sur **tout le champ** |
-| `verifier.py` | Redressement d'une image par caméra et mesure de la rectitude des lignes |
-
-```bash
-cd calibration
-python3 calibrer.py            # -> resultats/<camera>.yaml
-python3 calibrer_omnidir.py    # -> resultats/<camera>_omnidir.yaml
-python3 verifier.py            # -> resultats/verif_<camera>.png
-```
-
-### Résultats (images 960×600)
-
-| Caméra | Modèle de Mei : fx / (1+ξ) | cx | cy | RMS | `cv2.fisheye` : fx | RMS |
-|---|---|---|---|---|---|---|
-| avant_gauche | 228,3 | 477,2 | 298,6 | 0,63 px | 228,4 | 0,65 px |
-| avant_droite | 224,9 | 466,5 | 303,4 | 0,62 px | 225,3 | 0,64 px |
-| arriere_gauche | 227,9 | 472,9 | 307,8 | 0,63 px | 228,7 | 0,52 px |
-| arriere_droite | 225,7 | 466,8 | 296,3 | 0,59 px | 225,7 | 0,57 px |
-
-- **Centre optique** : retrouvé à 1 ou 2 px près des défauts de fabrication simulés. La répétabilité, mesurée en calibrant deux moitiés des images séparément, est de 1 à 2,5 px.
-- **Rectitude** : une fois redressées avec `omnidir`, les lignes droites de la cible sont droites à 0,03–0,07° près, jusqu'à environ 100° de l'axe.
-- **`cv2.fisheye`** est compatible ROS (`camera_info` « equidistant »), mais il est limité à moins de 90° de l'axe. **`omnidir`** couvre tout le champ de l'objectif ; c'est ce modèle qu'on utilisera pour la vue 360°.
-
-![Vérification](calibration/resultats/verif_avant_gauche.png)
-
-## Calibration extrinsèque
-
-**But** : la pose (position + orientation) du repère optique de chaque caméra dans le repère de la tourelle `upper_carriage`.
-
-Les TF publiées par Isaac sont les poses **nominales**, celles du plan. Elles ne contiennent pas l'erreur de montage de chaque caméra (0,5 à 1,6° simulés), qu'il faut donc **mesurer**.
-
-**Méthode**, comme sur une vraie machine avec une cible posée puis relevée au tachymètre :
-1. Isaac pose la cible à 40 positions connues autour de chaque caméra (`COLLECTE = "extrinseque"`). Chaque pose est relevée dans `upper_carriage`, en utilisant la pose PhysX réelle de la tourelle (`auto/poses_extrinseque.json`).
-2. Chaque coin de la cible a ainsi une position 3D connue dans `upper_carriage`.
-3. `calibrer_extrinseque.py` cherche **la** pose de caméra qui reprojette tous les coins de toutes les images au bon pixel avec le modèle omnidir (moindres carrés robustes), puis la compare au nominal et à la vérité de la scène.
-
-| Caméra | Images | RMS | Calibré vs vérité | TF nominale vs vérité | Incertitude (1σ) |
-|---|---|---|---|---|---|
-| avant_gauche | 15 | 0,55 px | **0,07° / 0,7 cm** | 1,72° / 0,0 cm | 0,02° / 0,2 cm |
-| avant_droite | 33 | 0,55 px | **0,10° / 0,9 cm** | 1,68° / 0,0 cm | 0,02° / 0,1 cm |
-| arriere_gauche | 31 | 0,52 px | **0,25° / 1,5 cm** | 2,06° / 5,8 cm | 0,01° / 0,2 cm |
-| arriere_droite | 37 | 0,52 px | **0,18° / 1,0 cm** | 3,59° / 11,5 cm | 0,02° / 0,2 cm |
-
-La calibration est 10 à 20 fois plus juste que les TF nominales. Les résultats (translation, quaternion, roulis/tangage/lacet) sont dans `src/calibration/config/extrinseque/<camera>.yaml`.
-
-## Paquet ROS 2 `calibration` (`src/calibration`)
-
-### Nœud `calibration_intrinseque` (une instance par caméra)
-| | Topic |
-|---|---|
-| Entrée | `/excavator/cameras/<camera>/image_raw` |
-| Sortie | `/excavator/cameras/<camera>/image_rect`, `/excavator/cameras/<camera>/camera_info_rect` |
-
-Paramètres principaux :
-- `camera` ;
-- `projection` : `perspective`, `panorama` ou `cylindrique` ;
-- `champ_deg` ;
-- `lon_deg` / `lat_deg` : champ du panorama ;
-- `angle_max_deg` ;
-- `stabilisation` ;
-- `suffixe` : pour faire tourner deux projections en même temps sans qu'elles publient sur le même topic.
-
-Le panorama est une projection équirectangulaire dont les **pôles sont à la verticale** : l'horizon et les verticales restent droits. On n'utilise pas `RECTIFY_LONGLATI` d'OpenCV, qui courbe l'horizon.
-
-**Stabilisation sur la gravité** (`stabilisation:=true`) : une IMU sur la tourelle (`/excavator/imu`, ajoutée dans le graphe ROS 2 des caméras d'Isaac, même horloge que les images) donne l'inclinaison de la pelle. Pour chaque image :
-
-```
-rayon à niveau → R_monde_upper (IMU, interpolée à l'instant de l'image)
-              → R_upper_cam   (calibration extrinsèque)
-              → modèle omnidir K, ξ, D → pixel brut
-```
-
-L'horizon reste droit quand la pelle penche. La table de redressement est recalculée en 1/4 de résolution puis agrandie : environ 2,7 ms par image, pour une erreur inférieure à 0,05 px.
-
-### Nœud `calibration_extrinseque`
-- Publie les TF statiques calibrées `upper_carriage → cam_<camera>_optical_calib`.
-- Publie la pose de la cible ChArUco vue par chaque caméra : `/calibration/<camera>/pose_cible`, à partir de `image_rect_perspective`.
-
-## Vue dans Isaac Sim
-
-![Interface Isaac Sim avec la cible de calibration](docs/environnement_isaac.png)
-
-## Prochaines étapes : vue 360°
-La géométrie est connue (intrinsèque + extrinsèque + IMU). Il reste à projeter les 4 images sur une surface commune :
-1. Analyse des recouvrements entre caméras et des angles morts.
-2. Masques de la machine (carrosserie, flèche) dans chaque caméra.
-3. Vue de dessus (bird's-eye) : projection sur le sol.
-4. Fusion des zones de recouvrement (fondu, multi-bandes).
-5. Harmonisation photométrique entre caméras.
-6. Panorama 360° et vue « bol » 3D.
-7. Vérification par appariement de points (matching) dans les recouvrements, et affinage de l'extrinsèque.
-8. Nœud ROS 2 `vue_360`.
+## Prochaines étapes
+1. Caméras en **1920×1200**, puis nouvelle calibration intrinsèque.
+2. Caméras inclinées vers le bas, pour voir le sol proche.
+3. **Fondu des coutures** et harmonisation des couleurs entre caméras.
+4. **Détection des personnes (YOLO)** sur chaque caméra redressée, avec la distance de chaque personne, affichée dans l'interface.

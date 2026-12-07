@@ -1,0 +1,34 @@
+# Parametres de la vue 360 (repere upper_carriage : x devant la cabine, y gauche, z haut, m)
+vue_360:
+  ros__parameters:
+    cameras: [avant_gauche, avant_droite, arriere_gauche, arriere_droite]
+    # oeil virtuel : centre des 4 cameras vu de dessus, a 1,5 m du sol
+    oeil_x: -1.45
+    oeil_y: 0.0
+    hauteur_oeil: 1.5          # au-dessus du sol (m)
+    hauteur_sol: -1.86         # z du sol dans upper_carriage, pelle a plat (m)
+    # bol : fond plat (sol) jusqu'a rayon_sol, puis paroi z = sol + courbure * (r - rayon_sol)^2
+    # Mesure sur images reelles (appariement SIFT entre cameras voisines) :
+    #   rayon_sol 6 m   -> montagnes decalees de 7 a 12 deg aux coutures (paroi trop proche)
+    #   rayon_sol 500 m -> montagnes 0,5-0,8 deg, sol 0,1 deg
+    # Terrain plat et decor lointain : sol plat "a l'infini" + paroi tres loin.
+    rayon_sol: 1000.0          # m
+    courbure: 0.02             # 1/m
+    # panorama cylindrique : colonnes = azimut (-180..+180, 0 = devant au centre),
+    # lignes = tan(elevation) entre elev_min et elev_max
+    resolution_deg: 0.1        # deg par pixel a l'horizon (0.1 -> 3600 colonnes)
+    elev_min_deg: -20.0        # en dessous : angle mort (cameras horizontales, capteur 16:10)
+    elev_max_deg: 30.0         # la fleche levee monte haut
+    angle_max_deg: 100.0       # au-dela de cet angle de l'axe, une camera n'est pas utilisee
+    # vue de dessus (debug : raccords au sol)
+    dessus_cote_m: 30.0
+    dessus_resolution_m: 0.03
+    slop_s: 0.1                # tolerance de synchronisation des 4 images (Isaac ne les rend pas toujours a la meme image)
+    # pieces de la pelle projetees sur leur modele 3D (config/pelle.yaml, TF publiees par Isaac)
+    pieces_pelle: [lift_boom, tilt_boom, tool_body, gripper_mount, gripper_frame, gripper_claw_1, gripper_claw_2]
+    repere_tourelle: upper_carriage
+    seuil_mouvement_m: 0.01
+    # profondeur adaptative : distance des objets aux coutures par stereo entre cameras voisines
+    # (une distance par colonne d'azimut, de 6 m a l'infini) -> les objets ne disparaissent plus aux coutures
+    profondeur_adaptative: true
+    periode_profondeur_s: 0.5
