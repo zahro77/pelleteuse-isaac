@@ -1,4 +1,4 @@
-# Pelleteuse Isaac Sim + ROS 2 : vue 360° avec 4 caméras fisheye
+# Pelleteuse Isaac Sim + ROS 2 : vue 360° avec 4 caméras fisheye et lidar
 
 Ce projet simule une pelleteuse dans **NVIDIA Isaac Sim 4.5**, pilotée avec **ROS 2 Humble**.
 Le but : donner au conducteur une **vue à 360° autour de la machine**, construite à partir de 4 caméras fisheye fixées sur la tourelle.
@@ -8,8 +8,9 @@ Ce qui fonctionne aujourd'hui :
 2. la **calibration intrinsèque** de chaque caméra (corriger la déformation du fisheye) ;
 3. la **calibration extrinsèque** (savoir où est chaque caméra sur la tourelle, au centimètre près) ;
 4. les **vues panoramiques** de chaque caméra, avec l'horizon gardé droit par une **IMU** quand la pelle penche ;
-5. le **stitching** : les 4 caméras assemblées en **une seule vue 360°** ;
-6. une **interface Qt** pour regarder une fenêtre de 120° de cette vue et la faire tourner de 5° en 5°.
+5. un **lidar Ouster OS0** (128 canaux, 20 Hz, ±45° vertical), synchronisé avec les caméras et l'IMU, avec **suppression du sol** et **détection d'obstacles** (paquet `lidar`) ;
+6. le **stitching** : les 4 caméras assemblées en **une seule vue 360°** ;
+7. une **interface Qt** pour regarder une fenêtre de 120° de cette vue et la faire tourner de 5° en 5°.
 
 ![Environnement de simulation](docs/environnement.png)
 
@@ -104,7 +105,76 @@ Avec la calibration intrinsèque, chaque caméra est redressée en **panorama** 
 
 ---
 
-## 5. Vue 360° : le stitching des 4 caméras
+## 5. Lidar Ouster OS0
+
+Un lidar **Ouster OS0 REV7** (128 canaux, 1024 points par tour, 20 Hz, portée 0,5 à 75 m) est monté au-dessus de la cabine, à **(0,98 ; 1,55 ; 3,87) m** dans le repère de la tourelle.
+C'est le modèle très grand angle de la gamme : **±45° en vertical**, contre ±22,5° pour un OS1. Il voit donc le sol de près autour de la pelle, dès ~5,7 m du lidar, au lieu de ~14 m avec un OS1 à cette hauteur.
+Il est ajouté au même graphe ROS 2 que les caméras et l'IMU dans Isaac :
+
+| Topic | Type | Repère | Fréquence |
+|---|---|---|---|
+| `/excavator/lidar/points` | `sensor_msgs/PointCloud2` (x, y, z) | `lidar_ouster` | 20 Hz, un tour complet (~68 000 points) par message |
+
+- **Synchronisation** : même horloge de simulation et même cadence que les caméras. Chaque image des 4 caméras a **exactement le même horodatage** qu'un nuage lidar, et chaque nuage a une mesure IMU au même instant.
+- **TF** : `upper_carriage → lidar_ouster` (statique, sans rotation). L'arbre TF est complet : `world → upper_carriage → caméras, lidar` (et `world → lift_boom, tilt_boom…` pour les pièces de la pelle). Le nuage est dans les axes de la tourelle : x avant, y gauche, z haut.
+- **Vérification** : le sol est vu à **z = −1,860 m dans toutes les directions**, la même hauteur que celle mesurée par les caméras.
+
+**Nuage brut** (à gauche la scène dans Isaac, à droite le nuage dans RViz2). On voit les anneaux du sol, la pelle et sa flèche, les colonnes, la sphère, la cible et les ouvriers. La zone vide autour de la pelle est le sol caché par le toit de la tourelle, juste sous le lidar :
+
+![Nuage de points brut du lidar](docs/lidar_nuage_brut.jpg)
+
+Pour le voir dans RViz2 : Fixed Frame `upper_carriage`, ajouter **PointCloud2** sur `/excavator/lidar/points` (Color Transformer : AxisColor, axe Z).
+
+Deux réglages dans Isaac, à connaître si on remplace le lidar :
+- Le lidar RTX prend la direction de visée du prim « caméra » `sensor` comme son avant. Il faut donc tourner ce prim (quaternion w, x, y, z = 0,5 ; 0,5 ; −0,5 ; −0,5), sinon le lidar tourne autour d'un axe horizontal.
+- Le boîtier 3D du capteur est caché : le point de mesure est à l'intérieur, et le boîtier arrêtait tous les rayons.
+
+### Paquet `lidar` : suppression du sol
+
+Le nœud `suppression_sol` (paquet `src/lidar`) enlève le sol du nuage pour ne garder que les obstacles :
+
+| Topic | Contenu | Repère |
+|---|---|---|
+| `/excavator/lidar/points_sans_sol` | obstacles (tout sauf le sol) | `upper_carriage`, même horodatage que le nuage brut |
+| `/excavator/lidar/sol` | sol seul, pour le contrôle dans RViz2 | `upper_carriage` |
+
+Étapes pour chaque tour du lidar :
+1. Passage dans le repère de la tourelle.
+2. Filtre de portée (0,5 à 75 m) et de hauteur.
+3. Retrait de la tourelle elle-même : le lidar voit son toit.
+4. Suppression du sol par un **plan ajusté par RANSAC** sur les points bas, puis par moindres carrés.
+
+Avec un plan plutôt qu'un seuil horizontal, le sol reste bien enlevé quand la pelle penche. Une méthode `grille` est prévue pour un terrain de chantier non plan (tas, tranchées).
+
+Résultat dans la simulation : sol trouvé à **z = −1,86 m, pente 0,00°**. Sur ~68 000 points par tour, il reste ~9 000 points d'obstacles, et seulement 8 à moins de 30 cm du sol. Le calcul prend 30 à 110 ms par tour.
+
+**Nuage après suppression du sol** : il ne reste que les objets. La flèche est encore là ; c'est le nœud suivant qui la retire :
+
+![Nuage sans le sol](docs/lidar_sans_sol.jpg)
+
+### Paquet `lidar` : détection d'obstacles
+
+Le nœud `detection_obstacles` regroupe le nuage sans sol en obstacles :
+1. **Exclusion de la pelle** : les points dans les boîtes du modèle 3D de la pelle (`src/vue_360/config/pelle.yaml`) sont retirés. Les boîtes sont placées avec les TF de chaque pièce, donc la flèche, le balancier et la pince ne sont jamais pris pour des obstacles, même quand ils bougent.
+2. **Voxel** de 20 cm : un point (le barycentre) par cube.
+3. **DBSCAN à eps adaptatif** : le rayon de voisinage grandit avec la distance au lidar, parce que les points s'espacent au loin.
+4. Pour chaque obstacle : **enveloppe convexe au sol** extrudée en hauteur, taille, et distance à l'axe de rotation de la tourelle.
+
+| Topic | Contenu |
+|---|---|
+| `/excavator/lidar/obstacles` | `vision_msgs/Detection3DArray` : centre et taille de chaque obstacle (repère `upper_carriage`) |
+| `/excavator/lidar/obstacles_markers` | `MarkerArray` pour RViz2 : enveloppes et étiquettes `#n  distance` |
+| `/excavator/lidar/obstacles_points` | points des obstacles, `intensity` = numéro de l'obstacle |
+
+Résultat dans la simulation : ~8 600 points de la flèche retirés par tour. Les 6 objets de la scène sont trouvés : la cible, le poteau, les colonnes, la sphère et 2 ouvriers à 37 et 41 m. Le calcul prend 20 à 35 ms par tour.
+
+**Obstacles détectés** : une enveloppe de couleur par obstacle (cible, sphère, colonnes, ouvriers). La flèche, en blanc, vient de l'affichage du nuage sans sol : ce n'est pas un obstacle, car elle n'a pas d'enveloppe :
+
+![Obstacles détectés](docs/lidar_obstacles.jpg)
+
+---
+
+## 6. Vue 360° : le stitching des 4 caméras
 
 Le paquet `vue_360` assemble les 4 caméras en **une seule image à 360°**, vue depuis un « œil virtuel » placé au centre de la pelle, à 1,5 m du sol.
 
@@ -123,7 +193,7 @@ Image de contrôle, avec une couleur par caméra (le magenta marque les parties 
 
 ---
 
-## 6. Interface Qt
+## 7. Interface Qt
 
 L'interface affiche une **fenêtre de 120°** prise dans la vue 360°. On la fait tourner avec les flèches.
 
@@ -145,7 +215,7 @@ En haut, une échelle de cap indique où l'on regarde. À droite, une mini-carte
 
 ---
 
-## 7. Limite actuelle : les personnes sont trop petites
+## 8. Limite actuelle : les personnes sont trop petites
 
 Dans la vue 360°, les ouvriers (entre 13 et 41 m de la pelle) apparaissent **minuscules et flous**, même en zoomant.
 
@@ -167,7 +237,7 @@ Dans la vue 360°, les ouvriers (entre 13 et 41 m de la pelle) apparaissent **mi
 
 ---
 
-## 8. Téléopération
+## 9. Téléopération
 
 ```bash
 ros2 launch joystic teleop.launch.py
@@ -189,7 +259,7 @@ Chaque articulation **garde sa position** quand on relâche la touche.
 
 ---
 
-## 9. Aide-mémoire : toutes les commandes
+## 10. Aide-mémoire : toutes les commandes
 
 ### Dans chaque nouveau terminal
 ```bash
@@ -207,7 +277,7 @@ source install/setup.bash
 ```
 
 ### Isaac Sim
-Ouvrir `pelleteuse.usd`, choisir **RTX - Real-Time**, puis **Play**. Les caméras, l'IMU, les TF, `/clock` et les commandes de la pelle sont publiés dès le Play.
+Ouvrir `pelleteuse.usd`, choisir **RTX - Real-Time**, puis **Play**. Les caméras, l'IMU, le lidar, les TF, `/clock` et les commandes de la pelle sont publiés dès le Play.
 Après une modification d'un calque `.usda` : **Stop → File → Reopen (Don't Save) → Play**.
 
 ### Téléopération
@@ -232,6 +302,23 @@ ros2 launch calibration calibration_intrinseque.launch.py projection:=panorama s
 ros2 launch calibration calibration_intrinseque.launch.py camera:=avant_gauche champ_deg:=100.0     # une seule caméra
 ```
 Dans RViz2 : ajouter un affichage **Image** sur `/excavator/cameras/<camera>/image_rect`.
+
+### Lidar (RViz2)
+```bash
+rviz2      # Fixed Frame : upper_carriage ; Add -> PointCloud2 -> /excavator/lidar/points
+ros2 topic hz /excavator/lidar/points
+```
+
+### Suppression du sol (paquet lidar)
+```bash
+ros2 launch lidar lidar.launch.py
+```
+Lance les deux nœuds : suppression du sol, puis détection d'obstacles.
+Dans RViz2 :
+- PointCloud2 sur `/excavator/lidar/points_sans_sol` et `/excavator/lidar/sol` ;
+- **MarkerArray** sur `/excavator/lidar/obstacles_markers` ;
+- PointCloud2 sur `/excavator/lidar/obstacles_points`, avec Color Transformer = Intensity (une couleur par obstacle).
+Réglages dans `src/lidar/config/lidar.yaml` (méthode `plan` ou `grille`, marge au-dessus du sol, boîte de la tourelle).
 
 ### Positions calibrées des caméras (TF dans RViz2)
 ```bash
@@ -281,13 +368,14 @@ PYTHONPATH=$LD LD_LIBRARY_PATH=$LD/bin:$LD ~/isaacsim-4.5/kit/python/bin/python3
 
 ---
 
-## 10. Contenu du dépôt
+## 11. Contenu du dépôt
 
 | Dossier | Contenu |
 |---|---|
 | `src/joystic/` | Paquet ROS 2 de téléopération au clavier (PyQt5) |
 | `src/calibration/` | Paquet ROS 2 : vues redressées (perspective, panorama, cylindrique), stabilisation IMU, TF calibrées |
 | `src/vue_360/` | Paquet ROS 2 : stitching des 4 caméras (`stitching_360.py`, `geometrie.py`, `profondeur.py`) et interface Qt (`interface_360.py`) |
+| `src/lidar/` | Paquet ROS 2 : traitement du lidar (nœuds `suppression_sol` et `detection_obstacles`) |
 | `src/vue_360/config/` | Réglages de la vue 360° (`vue_360.yaml`) et dimensions de la pelle (`pelle.yaml`) |
 | `calibration/` | Scripts de calibration (hors ROS), images et résultats |
 | `calibration/auto/` | Collecte automatique : script Isaac qui déplace la cible, nœud ROS 2 qui garde les meilleures images |
@@ -303,3 +391,4 @@ PYTHONPATH=$LD LD_LIBRARY_PATH=$LD/bin:$LD ~/isaacsim-4.5/kit/python/bin/python3
 2. Caméras inclinées vers le bas, pour voir le sol proche.
 3. **Fondu des coutures** et harmonisation des couleurs entre caméras.
 4. **Détection des personnes (YOLO)** sur chaque caméra redressée, avec la distance de chaque personne, affichée dans l'interface.
+5. Lidar : **suivi des obstacles** (numéro stable d'un tour à l'autre, vitesse), **zones de danger** autour du rayon de rotation, puis **fusion lidar + caméras** dans la vue 360°.

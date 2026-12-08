@@ -1,0 +1,62 @@
+# Parametres du noeud suppression_sol (paquet lidar).
+# Repere de travail : upper_carriage (la tourelle). Le sol plat de la scene y est a z = -1.86 m.
+suppression_sol:
+  ros__parameters:
+    topic_entree: /excavator/lidar/points
+    topic_sortie: /excavator/lidar/points_sans_sol      # obstacles (tout sauf le sol)
+    topic_sol: /excavator/lidar/sol                     # sol seul, publie seulement s'il est ecoute (controle RViz)
+    repere_cible: upper_carriage
+
+    # --- Filtre initial (distances mesurees depuis le CAPTEUR) ---
+    portee_min: 0.5          # m, portee minimale de l'OS0
+    portee_max: 75.0         # m, portee maximale de l'OS0
+    roi_z_min: -4.0          # m (repere tourelle) : garde les points sous le sol (trous, tranchees)
+    roi_z_max: 20.0          # m
+    voxel: 0.0               # m, 0 = pas de sous-echantillonnage (68 000 points/tour passent tres bien)
+
+    # --- Exclusion de la tourelle (le lidar voit le toit juste sous lui) ---
+    # Boite mesuree sur la scene (encombrement de upper_carriage) + 20 cm de marge.
+    exclusion_tourelle: true
+    boite_tourelle_min: [-5.3, -2.5, -0.75]
+    boite_tourelle_max: [3.0, 2.5, 3.45]
+
+    # --- Suppression du sol ---
+    methode_sol: plan        # plan (sol plat, eventuellement incline) | grille (terrain de chantier non plan)
+    percentile_sol: 5.0      # niveau de depart du sol = percentile bas des z
+    bande_candidats: 1.0     # m : seuls les points < niveau + bande peuvent etre du sol (pas le toit d'un camion)
+    tolerance_plan: 0.10     # m : distance max au plan pour etre "sol" pendant RANSAC
+    iterations_ransac: 80
+    echantillon_ransac: 4000 # points tires pour noter chaque plan candidat (vitesse)
+    inclinaison_max_deg: 15.0  # au-dela ce n'est pas un sol -> repli sur le seuil plat
+    marge_sol: 0.15          # m : on retire tout ce qui est a moins de marge au-dessus du sol
+    # methode grille seulement :
+    taille_cellule: 1.0      # m
+    montee_max_cellule: 0.5  # m : une cellule ne peut pas declarer un sol plus haut que plan + montee_max
+
+# Parametres du noeud detection_obstacles : nuage sans sol -> obstacles (DBSCAN + enveloppes convexes).
+detection_obstacles:
+  ros__parameters:
+    topic_entree: /excavator/lidar/points_sans_sol
+    prefixe_sortie: /excavator/lidar        # -> obstacles, obstacles_markers, obstacles_points
+    repere_capteur: lidar_ouster            # la portee (eps adaptatif) est mesuree depuis le capteur
+
+    # --- Exclusion de la pelle elle-meme (fleche, balancier, pince, chenilles) ---
+    # Boites du modele 3D de la vue 360 (src/vue_360/config/pelle.yaml), placees avec les TF des pieces.
+    exclusion_pelle: true
+    modele_pelle: ""                        # vide = config/pelle.yaml du paquet vue_360
+    pieces_pelle: [lift_boom, tilt_boom, tool_body, gripper_mount, gripper_frame, gripper_claw_1, gripper_claw_2, left_track, right_track]
+    repere_tourelle: upper_carriage
+    marge_pelle: 0.30                       # m autour des boites
+
+    # --- Voxel : un point (barycentre) par cube ---
+    voxel: 0.20                             # m, 0 = desactive
+
+    # --- DBSCAN a eps adaptatif : eps = clip(eps0 + eps_k * portee, eps_min, eps_max) ---
+    # OS0 128 canaux : ~0,7 deg entre nappes -> 0,25 m d'ecart a 20 m, 0,6 m a 50 m.
+    eps0: 0.5
+    eps_k: 0.015
+    eps_min: 0.4
+    eps_max: 2.0
+    min_points_coeur: 3                     # voisins (lui compris) pour etre un point coeur
+    min_points_obstacle: 4                  # taille minimale d'un obstacle (en voxels)
+    max_points: 20000                       # au-dela : voxel double pour cette trame (temps de calcul)

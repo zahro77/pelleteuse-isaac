@@ -170,8 +170,8 @@ def tf_nominales():
         def lire(nom):
             bloc = re.search(rf'def OmniGraphNode "{nom}_{cam}"(.*?)\n        }}', texte, re.S).group(1)
             t = [float(v) for v in re.search(r"inputs:translation = \(([^)]*)\)", bloc).group(1).split(",")]
-            q = [float(v) for v in re.search(r"inputs:rotation = \(([^)]*)\)", bloc).group(1).split(",")]
-            return matrice(Rotation.from_quat(q).as_matrix(), t)        # q en (x, y, z, w)
+            w, x, y, z = [float(v) for v in re.search(r"inputs:rotation = \(([^)]*)\)", bloc).group(1).split(",")]
+            return matrice(Rotation.from_quat([x, y, z, w]).as_matrix(), t)   # fichier USD : (w, x, y, z)
         try:
             res[cam] = lire("TF_Mount") @ lire("TF_Optical")
         except AttributeError:
