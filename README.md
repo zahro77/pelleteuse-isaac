@@ -10,7 +10,8 @@ Ce qui fonctionne aujourd'hui :
 4. les **vues panoramiques** de chaque caméra, avec l'horizon gardé droit par une **IMU** quand la pelle penche ;
 5. un **lidar Ouster OS0** (128 canaux, 20 Hz, ±45° vertical), synchronisé avec les caméras et l'IMU, avec **suppression du sol** et **détection d'obstacles** (paquet `lidar`) ;
 6. le **stitching** : les 4 caméras assemblées en **une seule vue 360°** ;
-7. une **interface Qt** pour regarder une fenêtre de 120° de cette vue et la faire tourner de 5° en 5°.
+7. une **interface Qt** pour regarder une fenêtre de 120° de cette vue et la faire tourner de 5° en 5° ;
+8. des **véhicules en mouvement** (ambulance, SUV, voiture) qui roulent au hasard autour de la pelle **sans jamais se toucher**, détectés par le lidar.
 
 ![Environnement de simulation](docs/environnement.png)
 
@@ -171,6 +172,24 @@ Résultat dans la simulation : ~8 600 points de la flèche retirés par tour. Le
 **Obstacles détectés** : une enveloppe de couleur par obstacle (cible, sphère, colonnes, ouvriers). La flèche, en blanc, vient de l'affichage du nuage sans sol : ce n'est pas un obstacle, car elle n'a pas d'enveloppe :
 
 ![Obstacles détectés](docs/lidar_obstacles.jpg)
+
+### Véhicules en mouvement
+
+Trois véhicules (une ambulance, un SUV et une voiture) circulent sur le chantier, pour tester le lidar avec des obstacles qui bougent.
+Le script `vehicules/trafic.py` les déplace pendant le Play. Il n'y a pas de physique : chaque image, il pose simplement le véhicule à sa nouvelle place, donc la simulation reste légère.
+
+- Chaque véhicule choisit une **destination au hasard**. Elle est toujours à plus de 20 m de la pelle (hors de portée de la flèche) et loin des obstacles fixes.
+- Il y va par un **chemin calculé** (A* sur une grille), en évitant de passer sur les trajets des ouvriers.
+- Il **roule comme une vraie voiture** : il ne tourne pas sur place, il accélère et freine progressivement, et ralentit dans les virages. Vitesse maximale : 12 m/s.
+- **Aucun accident** : un véhicule n'avance jamais si cela le met à moins de 1 m d'un autre véhicule. En plus, il freine à l'avance si la route devant lui est occupée, et aux croisements l'un des deux laisse passer l'autre. S'ils se retrouvent nez à nez, l'un recule un peu puis change de destination.
+- Il **s'arrête devant un ouvrier** qui se trouve sur sa route.
+- Au Stop, chaque véhicule retourne à sa place de départ.
+
+Testé hors Isaac sur plusieurs simulations de 15 à 30 minutes : jamais moins de 1 m entre deux véhicules.
+
+**Véhicules vus par le lidar** : à gauche les véhicules et les ouvriers dans Isaac, à droite les obstacles détectés dans RViz2. Chaque véhicule et chaque ouvrier a sa propre enveloppe de couleur, qui suit l'objet quand il bouge :
+
+![Véhicules détectés par le lidar](docs/lidar_vehicules.jpg)
 
 ---
 
@@ -384,6 +403,7 @@ PYTHONPATH=$LD LD_LIBRARY_PATH=$LD/bin:$LD ~/isaacsim-4.5/kit/python/bin/python3
 | `calibration/resultats/` | Paramètres de chaque caméra (`.yaml`) et planches de vérification |
 | `tools/` | Générateurs des calques Isaac (défauts réalistes des caméras, physique d'engin lourd) |
 | `people/` | Comportement des ouvriers animés |
+| `vehicules/` | Déplacement aléatoire et sans collision des véhicules (`trafic.py`) |
 | `docs/` | Images du README |
 
 ## Prochaines étapes

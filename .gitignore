@@ -11,6 +11,7 @@
 !/calibration/
 !/tools/
 !/people/
+!/vehicules/
 
 # Scenes et calques Isaac Sim : jamais dans le depot
 *.usd
