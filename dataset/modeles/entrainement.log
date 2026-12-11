@@ -1,0 +1,46 @@
+468 trames (pelle a plat) : 375 entrainement, 93 validation ; boites d'entrainement : 479 voiture, 192 engin, 222 personne, 375 bras
+/home/zahreddine/pelle_ws/src/lidar/ia/entrainer.py:202: UserWarning: Converting a tensor with requires_grad=True to a scalar may lead to unexpected behavior.
+Consider using tensor.detach() first. (Triggered internally at /pytorch/torch/csrc/autograd/generated/python_variable_methods.cpp:836.)
+  details += [float(l_cls), float(l_reg), float(l_dir)]
+/home/zahreddine/pelle_ws/src/lidar/ia/entrainer.py:311: UserWarning: Detected call of `lr_scheduler.step()` before `optimizer.step()`. In PyTorch 1.1.0 and later, you should call them in the opposite order: `optimizer.step()` before `lr_scheduler.step()`.  Failure to do this will result in PyTorch skipping the first value of the learning rate schedule. See more details at https://pytorch.org/docs/stable/optim.html#how-to-adjust-learning-rate
+  sched.step()
+epoque   1/80  perte cls 1.044 boite 1.347 dir 0.144  (20 s)  lr 3.1e-04 | AP val : voiture 0.0, engin 0.0, personne 0.0, bras 0.0 | moy 0.0  -> MEILLEUR, sauvegarde
+epoque   2/80  perte cls 0.683 boite 0.767 dir 0.128  (20 s)  lr 3.3e-04 | AP val : voiture 0.0, engin 0.0, personne 0.0, bras 0.0 | moy 0.0
+epoque   3/80  perte cls 0.531 boite 0.625 dir 0.119  (21 s)  lr 3.6e-04 | AP val : voiture 0.0, engin 0.0, personne 0.0, bras 0.0 | moy 0.0
+epoque   4/80  perte cls 0.457 boite 0.546 dir 0.105  (21 s)  lr 4.0e-04 | AP val : voiture 4.8, engin 21.0, personne 0.0, bras 100.0 | moy 31.4  -> MEILLEUR, sauvegarde
+epoque   5/80  perte cls 0.416 boite 0.519 dir 0.103  (21 s)  lr 4.6e-04 | AP val : voiture 10.6, engin 27.7, personne 0.0, bras 100.0 | moy 34.6  -> MEILLEUR, sauvegarde
+epoque   6/80  perte cls 0.374 boite 0.482 dir 0.097  (21 s)  lr 5.3e-04 | AP val : voiture 0.0, engin 0.0, personne 0.0, bras 100.0 | moy 25.0
+epoque   7/80  perte cls 0.368 boite 0.451 dir 0.093  (21 s)  lr 6.1e-04 | AP val : voiture 1.3, engin 3.4, personne 0.0, bras 100.0 | moy 26.2
+epoque   8/80  perte cls 0.364 boite 0.459 dir 0.090  (21 s)  lr 7.0e-04 | AP val : voiture 0.5, engin 11.7, personne 0.0, bras 100.0 | moy 28.0
+epoque   9/80  perte cls 0.345 boite 0.417 dir 0.091  (21 s)  lr 7.9e-04 | AP val : voiture 6.9, engin 48.1, personne 0.0, bras 100.0 | moy 38.7  -> MEILLEUR, sauvegarde
+epoque  10/80  perte cls 0.335 boite 0.423 dir 0.084  (21 s)  lr 9.0e-04 | AP val : voiture 8.7, engin 45.3, personne 0.0, bras 100.0 | moy 38.5
+epoque  11/80  perte cls 0.319 boite 0.401 dir 0.081  (21 s)  lr 1.0e-03 | AP val : voiture 0.0, engin 0.0, personne 0.0, bras 96.9 | moy 24.2
+epoque  12/80  perte cls 0.319 boite 0.422 dir 0.085  (21 s)  lr 1.1e-03 | AP val : voiture 8.2, engin 69.4, personne 0.0, bras 100.0 | moy 44.4  -> MEILLEUR, sauvegarde
+epoque  13/80  perte cls 0.301 boite 0.409 dir 0.080  (21 s)  lr 1.3e-03 | AP val : voiture 0.0, engin 9.8, personne 0.0, bras 94.9 | moy 26.2
+epoque  14/80  perte cls 0.284 boite 0.374 dir 0.078  (21 s)  lr 1.4e-03 | AP val : voiture 19.1, engin 77.1, personne 2.4, bras 100.0 | moy 49.6  -> MEILLEUR, sauvegarde
+epoque  15/80  perte cls 0.283 boite 0.404 dir 0.078  (21 s)  lr 1.5e-03 | AP val : voiture 8.6, engin 84.4, personne 3.8, bras 100.0 | moy 49.2
+epoque  16/80  perte cls 0.278 boite 0.398 dir 0.078  (21 s)  lr 1.7e-03 | AP val : voiture 13.8, engin 86.2, personne 0.0, bras 100.0 | moy 50.0  -> MEILLEUR, sauvegarde
+epoque  17/80  perte cls 0.255 boite 0.360 dir 0.079  (21 s)  lr 1.8e-03 | AP val : voiture 9.5, engin 85.6, personne 2.5, bras 100.0 | moy 49.4
+epoque  18/80  perte cls 0.248 boite 0.337 dir 0.074  (21 s)  lr 1.9e-03 | AP val : voiture 1.9, engin 45.6, personne 19.4, bras 0.0 | moy 16.7
+epoque  19/80  perte cls 0.245 boite 0.352 dir 0.080  (21 s)  lr 2.0e-03 | AP val : voiture 11.2, engin 62.1, personne 7.2, bras 100.0 | moy 45.1
+epoque  20/80  perte cls 0.226 boite 0.312 dir 0.077  (21 s)  lr 2.2e-03 | AP val : voiture 36.8, engin 70.1, personne 58.3, bras 100.0 | moy 66.3  -> MEILLEUR, sauvegarde
+epoque  21/80  perte cls 0.227 boite 0.319 dir 0.077  (21 s)  lr 2.3e-03 | AP val : voiture 33.4, engin 86.7, personne 51.9, bras 100.0 | moy 68.0  -> MEILLEUR, sauvegarde
+epoque  22/80  perte cls 0.209 boite 0.316 dir 0.076  (21 s)  lr 2.4e-03 | AP val : voiture 25.1, engin 83.4, personne 15.0, bras 100.0 | moy 55.9
+epoque  23/80  perte cls 0.207 boite 0.306 dir 0.078  (21 s)  lr 2.5e-03 | AP val : voiture 55.2, engin 89.2, personne 14.3, bras 100.0 | moy 64.7
+epoque  24/80  perte cls 0.204 boite 0.289 dir 0.074  (21 s)  lr 2.6e-03 | AP val : voiture 55.7, engin 88.0, personne 39.3, bras 100.0 | moy 70.8  -> MEILLEUR, sauvegarde
+epoque  25/80  perte cls 0.188 boite 0.295 dir 0.071  (21 s)  lr 2.7e-03 | AP val : voiture 51.9, engin 82.4, personne 61.4, bras 100.0 | moy 73.9  -> MEILLEUR, sauvegarde
+epoque  26/80  perte cls 0.184 boite 0.276 dir 0.075  (21 s)  lr 2.8e-03 | AP val : voiture 63.5, engin 83.7, personne 55.7, bras 100.0 | moy 75.7  -> MEILLEUR, sauvegarde
+epoque  27/80  perte cls 0.186 boite 0.278 dir 0.071  (21 s)  lr 2.8e-03 | AP val : voiture 56.0, engin 76.3, personne 25.9, bras 100.0 | moy 64.6
+epoque  28/80  perte cls 0.181 boite 0.280 dir 0.067  (21 s)  lr 2.9e-03 | AP val : voiture 50.9, engin 77.1, personne 42.2, bras 100.0 | moy 67.5
+epoque  29/80  perte cls 0.166 boite 0.260 dir 0.070  (21 s)  lr 2.9e-03 | AP val : voiture 63.8, engin 85.6, personne 61.0, bras 100.0 | moy 77.6  -> MEILLEUR, sauvegarde
+epoque  30/80  perte cls 0.162 boite 0.258 dir 0.071  (21 s)  lr 3.0e-03 | AP val : voiture 75.9, engin 84.2, personne 70.6, bras 100.0 | moy 82.7  -> MEILLEUR, sauvegarde
+epoque  31/80  perte cls 0.163 boite 0.253 dir 0.066  (21 s)  lr 3.0e-03 | AP val : voiture 46.5, engin 72.8, personne 66.8, bras 100.0 | moy 71.5
+epoque  32/80  perte cls 0.157 boite 0.262 dir 0.070  (21 s)  lr 3.0e-03 | AP val : voiture 56.6, engin 71.2, personne 64.4, bras 100.0 | moy 73.1
+epoque  33/80  perte cls 0.152 boite 0.242 dir 0.066  (21 s)  lr 3.0e-03 | AP val : voiture 71.8, engin 90.3, personne 77.2, bras 100.0 | moy 84.8  -> MEILLEUR, sauvegarde
+epoque  34/80  perte cls 0.148 boite 0.232 dir 0.071  (21 s)  lr 3.0e-03 | AP val : voiture 75.0, engin 90.4, personne 54.0, bras 100.0 | moy 79.9  (pas d'amelioration 1/5)
+epoque  35/80  perte cls 0.154 boite 0.225 dir 0.065  (21 s)  lr 3.0e-03 | AP val : voiture 67.2, engin 89.2, personne 49.9, bras 100.0 | moy 76.6  (pas d'amelioration 2/5)
+epoque  36/80  perte cls 0.147 boite 0.221 dir 0.066  (21 s)  lr 2.9e-03 | AP val : voiture 68.0, engin 89.3, personne 78.8, bras 100.0 | moy 84.0  (pas d'amelioration 3/5)
+epoque  37/80  perte cls 0.136 boite 0.214 dir 0.063  (21 s)  lr 2.9e-03 | AP val : voiture 77.6, engin 89.6, personne 0.0, bras 100.0 | moy 66.8  (pas d'amelioration 4/5)
+epoque  38/80  perte cls 0.134 boite 0.205 dir 0.065  (21 s)  lr 2.9e-03 | AP val : voiture 72.9, engin 86.5, personne 61.1, bras 100.0 | moy 80.1  (pas d'amelioration 5/5)
+arret anticipe : 5 epoques sans amelioration
+meilleur AP moyen 84.8 -> /home/zahreddine/pelle_ws/dataset/modeles/pointpillars_pelle.pth

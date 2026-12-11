@@ -14,7 +14,11 @@ Chaine :
   2. voxel : un point par cube (barycentre), densite homogene et calcul plus rapide ;
   3. DBSCAN a eps ADAPTATIF a la portee (mesuree depuis le capteur) : les points s'espacent au loin ;
   4. par obstacle : enveloppe convexe au sol (x, y) + hauteur min/max = prisme 2.5D,
-     distance horizontale a l'axe de rotation de la tourelle.
+     distance horizontale a l'axe de rotation de la tourelle ;
+  5. classification par FORME (formes.py) : un petit reseau de neurones lit les dimensions de
+     l'enveloppe (hauteur, longueur, largeur, surface...) et donne voiture / engin / personne / autre.
+     Entraine sur la simulation : src/lidar/ia/dataset_formes.py puis entrainer_formes.py.
+     Sous seuil_classe, l'obstacle reste "obstacle" (classe inconnue). Classe dans results[0] du Detection3D.
 
   ros2 launch lidar lidar.launch.py
 Parametres : config/lidar.yaml
@@ -38,13 +42,14 @@ from sensor_msgs.msg import PointCloud2, PointField
 import sensor_msgs_py.point_cloud2 as pc2
 from tf2_msgs.msg import TFMessage
 from tf2_ros import Buffer, TransformException, TransformListener
-from vision_msgs.msg import Detection3D, Detection3DArray
+from vision_msgs.msg import Detection3D, Detection3DArray, ObjectHypothesisWithPose
 from visualization_msgs.msg import Marker, MarkerArray
 
 QOS_ENTREE = QoSProfile(reliability=ReliabilityPolicy.BEST_EFFORT, history=HistoryPolicy.KEEP_LAST, depth=5)
 QOS_SORTIE = QoSProfile(reliability=ReliabilityPolicy.RELIABLE, history=HistoryPolicy.KEEP_LAST, depth=5)
 CHAMPS = [PointField(name=n, offset=4 * i, datatype=PointField.FLOAT32, count=1)
           for i, n in enumerate(("x", "y", "z", "intensity"))]
+COULEURS_CLASSES = {"voiture": (0.2, 0.6, 1.0), "engin": (1.0, 0.6, 0.0), "personne": (1.0, 0.2, 0.2)}
 COULEURS = [(0.2, 1.0, 0.2), (1.0, 1.0, 0.2), (1.0, 0.5, 0.0), (1.0, 0.3, 0.8), (0.3, 0.8, 1.0)]
 
 
@@ -116,6 +121,9 @@ class DetectionObstacles(Node):
         d("min_points_coeur", 3)
         d("min_points_obstacle", 4)
         d("max_points", 20000)                     # garde-fou : au-dela, voxel double pour cette trame
+        # classification par forme (vide = desactivee)
+        d("classifieur", "~/pelle_ws/dataset/modeles/classif_formes.npz")
+        d("seuil_classe", 0.6)                     # probabilite mini, sinon "obstacle"
 
         g = lambda n: self.get_parameter(n).value
         pre = g("prefixe_sortie")
@@ -131,6 +139,15 @@ class DetectionObstacles(Node):
         if g("exclusion_pelle"):
             self.charger_modele()
             self.create_subscription(TFMessage, "/tf", self.recevoir_tf, 50)
+        self.classifieur = None
+        chemin = os.path.expanduser(g("classifieur"))
+        if chemin:
+            from formes import ClassifieurFormes
+            if os.path.exists(chemin):
+                self.classifieur = ClassifieurFormes(chemin)
+                self.get_logger().info(f"classification par forme : {', '.join(self.classifieur.classes)} ({chemin})")
+            else:
+                self.get_logger().warn(f"classifieur introuvable ({chemin}) : obstacles non classes")
         self.get_logger().info(f"detection d'obstacles : {g('topic_entree')} -> {pre}/obstacles "
                                f"(voxel {g('voxel')} m, eps {g('eps0')} + {g('eps_k')} x portee, "
                                f"exclusion pelle {'oui' if self.modele else 'non'})")
@@ -213,11 +230,17 @@ class DetectionObstacles(Node):
         mkr = MarkerArray(markers=[Marker(header=msg.header, action=Marker.DELETEALL)])
         garde = np.zeros(len(pts), bool)
         ident = np.full(len(pts), -1.0)
+        amas = [labels == k for k in range(labels.max() + 1 if len(labels) else 0)]
+        amas = [m for m in amas if m.sum() >= self.p("min_points_obstacle")]
+        noms, probas = ["obstacle"] * len(amas), np.ones(len(amas))
+        if self.classifieur is not None and amas:
+            from formes import caracteristiques
+            cl, pr = self.classifieur.predire(np.array([caracteristiques(pts[m], capteur) for m in amas]))
+            for i, (k, q) in enumerate(zip(cl, pr)):
+                if q[k] >= self.p("seuil_classe") and self.classifieur.classes[k] != "autre":
+                    noms[i], probas[i] = self.classifieur.classes[k], float(q[k])
         n_obs = 0
-        for k in range(labels.max() + 1 if len(labels) else 0):
-            m = labels == k
-            if m.sum() < self.p("min_points_obstacle"):
-                continue
+        for m, nom, proba in zip(amas, noms, probas):
             c = pts[m]
             n_obs += 1
             garde |= m
@@ -230,17 +253,21 @@ class DetectionObstacles(Node):
             det.bbox.center.position.x, det.bbox.center.position.y, det.bbox.center.position.z = map(float, centre)
             det.bbox.center.orientation.w = 1.0
             det.bbox.size.x, det.bbox.size.y, det.bbox.size.z = map(float, np.maximum(hi - lo, 0.05))
+            hyp = ObjectHypothesisWithPose()
+            hyp.hypothesis.class_id, hyp.hypothesis.score = nom, proba
+            hyp.pose.pose = det.bbox.center
+            det.results.append(hyp)
             dets.detections.append(det)
-            coul = COULEURS[n_obs % len(COULEURS)]
+            coul = COULEURS_CLASSES.get(nom, COULEURS[n_obs % len(COULEURS)])
             mkr.markers.append(self.prisme(c, lo[2], hi[2], msg.header, n_obs, coul))
-            mkr.markers.append(self.texte(centre, hi[2], f"#{n_obs}  {dist:.1f} m", msg.header, n_obs, coul))
+            mkr.markers.append(self.texte(centre, hi[2], (f"{nom.capitalize()} {100 * proba:.0f}%  " if nom != "obstacle" else f"#{n_obs}  ") + f"{dist:.1f} m", msg.header, n_obs, coul))
 
         self.pub_det.publish(dets)
         self.pub_mkr.publish(mkr)
         self.publier_points(pts[garde], ident[garde], msg.header)
         ms = (time.perf_counter() - t0) * 1000
         self.get_logger().info(f"{n_entree} pts, {n_pelle} sur la pelle -> {len(pts)} voxels -> "
-                               f"{n_obs} obstacle(s) | {ms:.0f} ms", throttle_duration_sec=2.0)
+                               f"{n_obs} obstacle(s) [{', '.join(f'{n} {noms.count(n)}' for n in sorted(set(noms)))}] | {ms:.0f} ms", throttle_duration_sec=2.0)
 
     def position_capteur(self, repere):
         try:

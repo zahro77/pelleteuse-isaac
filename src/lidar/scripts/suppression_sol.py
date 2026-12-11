@@ -7,7 +7,9 @@ Noeud suppression_sol : enleve le sol du nuage du lidar Ouster de la pelle.
             /excavator/lidar/sol             (sol seul, publie seulement s'il est ecoute)
 
 Chaine : TF -> upper_carriage, filtre de portee + ROI z, exclusion de la tourelle,
-         voxel (option), suppression du sol (plan RANSAC ou grille).
+         voxel (option), suppression du sol (plan RANSAC ou grille),
+         filtre des points "fantomes" (reflets du lidar sur le toit de la tourelle : lignes isolees
+         d'un seul anneau, sans voisin sur les anneaux d'a cote ; un vrai objet touche plusieurs anneaux).
 
   ros2 launch lidar lidar.launch.py
 Parametres : config/lidar.yaml
@@ -16,6 +18,7 @@ import time
 
 import numpy as np
 import rclpy
+from scipy.spatial import cKDTree
 import rclpy.duration
 import rclpy.time
 from rclpy.node import Node
@@ -69,6 +72,12 @@ class SuppressionSol(Node):
         d("marge_sol", 0.15)
         d("taille_cellule", 1.0)
         d("montee_max_cellule", 0.5)
+        d("filtre_fantomes", True)
+        d("anneaux_lidar", 128)                     # OS0-128
+        d("champ_vertical_deg", 90.0)               # +-45 deg
+        d("fantomes_k_rayon", 2.5)                  # rayon de recherche = k x ecart entre deux anneaux a cette portee
+        d("fantomes_rayon_min", 0.4)                # m
+        d("fantomes_voisins", 16)                   # voisins examines par point
 
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
@@ -109,10 +118,16 @@ class SuppressionSol(Node):
         pts = self.filtre_initial(pts, capteur)
         pts = self.voxel(pts)
         sol = self.masque_sol(pts) if len(pts) >= 50 else np.zeros(len(pts), bool)
+        obstacles = pts[~sol]
+        n_fantomes = 0
+        if self.p("filtre_fantomes") and len(obstacles) > 1:
+            garde = self.masque_fantomes(obstacles, capteur, M[:3, :3])
+            n_fantomes = int((~garde).sum())
+            obstacles = obstacles[garde]
 
         entete = msg.header
         entete.frame_id = cible
-        self.publier(self.pub, pts[~sol], entete)
+        self.publier(self.pub, obstacles, entete)
         if self.pub_sol.get_subscription_count() > 0:
             self.publier(self.pub_sol, pts[sol], entete)
 
@@ -121,8 +136,9 @@ class SuppressionSol(Node):
         if self.dernier_plan is not None:
             a, b, c = self.dernier_plan
             plan = f" | sol z={c:+.2f} m, pente {np.degrees(np.arctan(np.hypot(a, b))):.2f} deg"
-        self.get_logger().info(f"{n_brut} pts -> {len(pts)} apres filtres -> {int((~sol).sum())} obstacles, "
-                               f"{int(sol.sum())} sol{plan} | {ms:.0f} ms", throttle_duration_sec=2.0)
+        self.get_logger().info(f"{n_brut} pts -> {len(pts)} apres filtres -> {len(obstacles)} obstacles, "
+                               f"{int(sol.sum())} sol, {n_fantomes} fantomes{plan} | {ms:.0f} ms",
+                               throttle_duration_sec=2.0)
 
     # ------------------------------------------------------------------ filtres
     def filtre_initial(self, pts, capteur):
@@ -194,6 +210,22 @@ class SuppressionSol(Node):
         if np.hypot(coef[0], coef[1]) > np.tan(np.radians(self.p("inclinaison_max_deg"))):
             return None                                      # trop incline : ce n'est pas un sol
         return tuple(float(v) for v in coef)
+
+    # ------------------------------------------------------------------ fantomes
+    def masque_fantomes(self, pts, capteur, R):
+        """True = point garde : parmi ses voisins proches, au moins un vient d'un AUTRE anneau du lidar.
+        Les reflets forment des lignes d'un seul anneau ; un vrai objet (voiture, personne, poteau, bras)
+        est touche par plusieurs anneaux voisins. Rayon adapte a la portee (les anneaux s'ecartent au loin)."""
+        d = (pts - capteur) @ R                                  # repere du lidar
+        r = np.linalg.norm(d, axis=1)
+        pas = self.p("champ_vertical_deg") / (self.p("anneaux_lidar") - 1)
+        demi = self.p("champ_vertical_deg") / 2
+        anneau = np.round((np.degrees(np.arcsin(np.clip(d[:, 2] / np.maximum(r, 1e-6), -1, 1))) + demi) / pas)
+        rayon = np.maximum(self.p("fantomes_rayon_min"), self.p("fantomes_k_rayon") * r * np.radians(pas))
+        k = min(int(self.p("fantomes_voisins")) + 1, len(pts))
+        dist, idx = cKDTree(pts).query(pts, k=k)
+        dist, idx = dist[:, 1:], idx[:, 1:]
+        return ((anneau[idx] != anneau[:, None]) & (dist <= rayon[:, None])).any(1)
 
     # ------------------------------------------------------------------ sortie
     @staticmethod

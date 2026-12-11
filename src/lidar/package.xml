@@ -23,6 +23,7 @@
   <exec_depend>vue_360</exec_depend>
   <exec_depend>launch_ros</exec_depend>
   <exec_depend>ament_index_python</exec_depend>
+  <!-- detection_ia : PyTorch (pip, voir README : torch avec CUDA 12.8 pour les RTX 50xx) -->
 
   <export>
     <build_type>ament_cmake</build_type>

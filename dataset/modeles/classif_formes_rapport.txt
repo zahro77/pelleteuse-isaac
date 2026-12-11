@@ -1,0 +1,13 @@
+meilleur modele : epoque 86, F1 moyen validation 85.1 %
+
+classe    precision  rappel     F1
+autre         99.8%   99.0%  99.4%
+voiture       82.3%   90.7%  86.3%
+engin         68.8%   81.5%  74.6%
+personne      67.1%  100.0%  80.3%
+
+matrice de confusion (ligne = verite, colonne = prediction) : autre voiture engin personne
+autre       6354     15     19     27
+voiture       10    107      1      0
+engin          2      8     44      0
+personne       0      0      0     55

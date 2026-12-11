@@ -12,6 +12,7 @@
 !/tools/
 !/people/
 !/vehicules/
+!/dataset/
 
 # Scenes et calques Isaac Sim : jamais dans le depot
 *.usd
@@ -34,3 +35,8 @@ __pycache__/
 /calibration/images_bords/
 /calibration/auto/*.log
 /calibration/images_extrinseque/test_rendu_*.png
+
+# Dataset lidar : on garde boites, poses, verite terrain et modeles ; pas les nuages bruts (~860 Mo)
+/dataset/session_*/points/
+/dataset/session_*/etiquettes_points/
+/dataset/*.log

@@ -11,7 +11,8 @@ Ce qui fonctionne aujourd'hui :
 5. un **lidar Ouster OS0** (128 canaux, 20 Hz, ±45° vertical), synchronisé avec les caméras et l'IMU, avec **suppression du sol** et **détection d'obstacles** (paquet `lidar`) ;
 6. le **stitching** : les 4 caméras assemblées en **une seule vue 360°** ;
 7. une **interface Qt** pour regarder une fenêtre de 120° de cette vue et la faire tourner de 5° en 5° ;
-8. des **véhicules en mouvement** (ambulance, SUV, voiture) qui roulent au hasard autour de la pelle **sans jamais se toucher**, détectés par le lidar.
+8. des **véhicules en mouvement** (ambulance, SUV, voiture) qui roulent au hasard autour de la pelle **sans jamais se toucher**, détectés par le lidar ;
+9. la **détection et classification IA des obstacles** du lidar : chaque obstacle est classé **voiture, engin ou personne** par un petit réseau de neurones qui lit la forme de son enveloppe convexe (une personne est reconnue à 95 % à 42 m).
 
 ![Environnement de simulation](docs/environnement.png)
 
@@ -129,6 +130,7 @@ Pour le voir dans RViz2 : Fixed Frame `upper_carriage`, ajouter **PointCloud2** 
 Deux réglages dans Isaac, à connaître si on remplace le lidar :
 - Le lidar RTX prend la direction de visée du prim « caméra » `sensor` comme son avant. Il faut donc tourner ce prim (quaternion w, x, y, z = 0,5 ; 0,5 ; −0,5 ; −0,5), sinon le lidar tourne autour d'un axe horizontal.
 - Le boîtier 3D du capteur est caché : le point de mesure est à l'intérieur, et le boîtier arrêtait tous les rayons.
+- Le nœud `Lidar_points` doit garder **`frameSkipCount = 0`**. Isaac applique ce saut d'images *avant* de calculer les rayons : avec 2, le lidar ne calcule qu'une image sur trois, soit toujours le même secteur de 120° (à 20 Hz et 1/60 s par image). Le reste du tour n'est jamais mis à jour et garde de vieux points (« bruit » figé). Avec `fullScan`, le message part quand le tour est complet : 20 Hz quand même.
 
 ### Paquet `lidar` : suppression du sol
 
@@ -193,7 +195,99 @@ Testé hors Isaac sur plusieurs simulations de 15 à 30 minutes : jamais moins d
 
 ---
 
-## 6. Vue 360° : le stitching des 4 caméras
+## 6. Détection et classification IA des obstacles (lidar)
+
+Le nœud `detection_obstacles` trouve les obstacles, mais ne sait pas **ce que** c'est. Le but de cette brique : dire pour chaque obstacle si c'est une **voiture**, un **engin** ou une **personne**, le plus loin possible de la pelle.
+Deux approches ont été essayées. La première (PointPillars) n'allait pas assez loin ; la deuxième (DBSCAN + enveloppe convexe + classification par la forme) est celle qui est gardée.
+
+### 6.1 Première approche : PointPillars
+
+**PointPillars** est un réseau de détection 3D sur nuage de points : il découpe le sol en colonnes (« pillars »), en fait une image vue de dessus, et sort des boîtes orientées avec une classe.
+
+1. **Modèle pré-entraîné sur KITTI** (Open3D-ML, 61,2 / 52,8 de mAP). Le nœud `detection_ia` le réimplémente en PyTorch pur, parce que les opérations compilées d'Open3D-ML ne tournent pas sur une RTX 50xx, et charge ses poids tels quels.
+   Résultat : **rien n'est détecté** sur notre scène. KITTI, c'est un lidar 64 canaux à 1,73 m du sol, qui regarde devant une voiture en ville. Ici, c'est un lidar 128 canaux à ~5,7 m du sol, sur un chantier, avec des engins.
+2. **Notre propre dataset, tiré de la simulation.** En simulation, on connaît la vérité terrain :
+   - le script Isaac `vehicules/trafic.py` écrit, à chaque image, la boîte exacte de chaque véhicule et de chaque ouvrier (`dataset/verite_terrain.jsonl`) ;
+   - le nœud `enregistrement_dataset` prend chaque nuage du lidar, la vérité terrain au même instant, ajoute la boîte du **bras** de la pelle (avec ses TF), et enregistre le tout au format OpenPCDet : points, boîtes (`labels/`), étiquette de chaque point (`etiquettes_points/`) et pose du lidar (`poses/`) ;
+   - **4 classes** : voiture, engin (l'ambulance, qui a la taille d'un engin), personne, bras de la pelle ;
+   - **490 tours de lidar** enregistrés pendant qu'on pilotait la pelle à la manette (rotation de la tourelle, flèche, inclinaison), pour varier les points de vue. Les boîtes tombent sur les points à 94-100 %.
+3. **Ré-entraînement de PointPillars** sur ce dataset (`src/lidar/ia/entrainer.py`) : optimiseur AdamW avec un taux d'apprentissage « one cycle », augmentation (rotation, symétrie, échelle), arrêt quand la validation ne progresse plus, et sauvegarde du meilleur modèle.
+
+   | Classe | AP (validation) |
+   |---|---|
+   | bras | 100 |
+   | engin | 90,3 |
+   | personne | 77,2 |
+   | voiture | 71,8 |
+
+**Le résultat reste limité.** Le modèle reconnaît **parfaitement le bras** de la pelle, il ne le rate jamais. Mais, en conditions réelles, il **ne trouve plus les personnes au-delà de ~26 m**, ni les **voitures et engins au-delà de ~45 m** : au loin, il reste trop peu de points par objet pour lui. Ci-dessous, une ouvrière à 29 m, que l'on reconnaît à l'œil nu dans le nuage : PointPillars ne la détecte pas (seule la détection d'obstacles la voit, `#3`) :
+
+![PointPillars rate une personne à 29 m](docs/ia_pointpillars_personne_29m.jpg)
+
+### 6.2 Solution retenue : DBSCAN + enveloppe convexe + classification par la forme
+
+Au lieu de demander à un gros réseau de **trouver** les objets, on garde ce qui marche déjà très bien pour ça : le **DBSCAN** de `detection_obstacles`, qui trouve un obstacle même avec quelques points. Puis on **classe** chaque obstacle d'après la **forme de son enveloppe convexe**, avec un petit réseau de neurones.
+
+**Ce que mesure le réseau.** Un lidar ne voit qu'**une face** d'un objet (ou deux s'il voit un coin). La vraie longueur et la vraie largeur dépendent donc de la pose de l'objet et sont inconnues. On décrit l'obstacle **du point de vue du lidar** :
+
+| Mesure | Ce qu'elle dit |
+|---|---|
+| hauteur | personne ~1,5 m, voiture ~1,8 m, engin ~5 m |
+| largeur vue | largeur de la face tournée vers le lidar (perpendiculaire au rayon) |
+| profondeur | étendue le long du rayon : ~0 si une seule face, grande si on voit un coin |
+| remplissage de la face | pleine pour un véhicule ou une personne, trouée pour un arbre |
+| distance, nombre de points | « cet objet est loin, ou vu en partie » |
+| surface au sol, bas et haut de l'obstacle | position et emprise |
+
+Tailles vues par le lidar (médianes sur le dataset) :
+
+| Classe | Hauteur | Largeur vue | Profondeur |
+|---|---|---|---|
+| personne | 1,4 m | 0,2 m | 0,2 m |
+| voiture | 1,8 m | 5,2 m | 2,6 m |
+| engin | 5,0 m | 10,7 m | 4,7 m |
+
+**Le dataset est fabriqué automatiquement** (`src/lidar/ia/dataset_formes.py`) à partir des mêmes 490 tours : on refait exactement la chaîne de `detection_obstacles` (voxels, DBSCAN), et chaque obstacle prend la classe majoritaire de ses points d'après la vérité terrain. Résultat : **32 687 obstacles** (624 voitures, 272 engins, 305 personnes, le reste « autre » : bâtiments, poteaux, sphère, cible…).
+
+**Le réseau** (`src/lidar/ia/entrainer_formes.py`) : 10 mesures → 64 → 64 → 4 classes, soit ~5 000 paramètres. Il s'entraîne en 15 s et tourne en numpy dans le nœud, sans GPU. Pertes pondérées (« autre » fait 97 % des obstacles), AdamW, arrêt quand la validation ne progresse plus, meilleur modèle sauvegardé. La validation se fait sur des blocs de trames jamais vus à l'entraînement :
+
+| Classe | Rappel (trouvés) | Précision (justes) | F1 |
+|---|---|---|---|
+| personne | 100 % | 67 % | 80 % |
+| voiture | 91 % | 82 % | 86 % |
+| engin | 82 % | 69 % | 75 % |
+| autre | 99 % | 99,8 % | 99 % |
+
+Sous 60 % de confiance, l'obstacle reste un simple « obstacle », sans classe.
+
+**Résultats dans la simulation : très satisfaisants.** Les obstacles sont trouvés aussi loin que le lidar les voit, et la classe suit : une **personne reconnue à 95 % à 42 m**, des voitures à 99-100 % entre 24 et 37 m, des engins à 98-99 % à 30-34 m. L'enveloppe convexe donne en plus la **taille exacte** de l'obstacle, ce qu'une boîte de PointPillars ne fait pas.
+
+Couleurs dans RViz2 : **bleu** voiture, **orange** engin, **rouge** personne ; étiquette « classe, confiance, distance à l'axe de la tourelle ».
+
+![Scène et obstacles classés](docs/classif_formes_scene.jpg)
+
+![Engin, voiture et personnes classés](docs/classif_formes_engin_voiture.jpg)
+
+| ![Voiture et personnes](docs/classif_formes_voiture_personnes.jpg) | ![Personne à 42 m](docs/classif_formes_personne_42m.jpg) |
+|---|---|
+
+**Limites :** de temps en temps, un objet haut et étroit (un poteau) est pris pour un engin : le dataset contient très peu d'objets de ce genre. Un filtrage dans le temps (garder une classe seulement si elle est vue plusieurs tours de suite) et une deuxième session d'enregistrement devraient corriger ça.
+
+### 6.3 Dataset et modèles dans le dépôt
+
+| Fichier | Contenu |
+|---|---|
+| `dataset/session_01/labels/`, `poses/`, `classes.json` | boîtes de vérité terrain et pose du lidar des 490 tours |
+| `dataset/verite_terrain.jsonl` | vérité terrain brute écrite par Isaac |
+| `dataset/formes.npz` | dataset de la classification par la forme (32 687 obstacles, 10 mesures chacun) |
+| `dataset/modeles/classif_formes.npz` | **modèle retenu** : classification par la forme (+ `classif_formes_rapport.txt`) |
+| `dataset/modeles/pointpillars_pelle.pth` | PointPillars ré-entraîné (+ historique et journal d'entraînement) |
+
+Les nuages bruts (`points/`, 809 Mo) et les étiquettes de chaque point (`etiquettes_points/`, 53 Mo) sont trop lourds pour le dépôt. On les refait en réenregistrant une session (commandes au § 11).
+
+---
+
+## 7. Vue 360° : le stitching des 4 caméras
 
 Le paquet `vue_360` assemble les 4 caméras en **une seule image à 360°**, vue depuis un « œil virtuel » placé au centre de la pelle, à 1,5 m du sol.
 
@@ -212,7 +306,7 @@ Image de contrôle, avec une couleur par caméra (le magenta marque les parties 
 
 ---
 
-## 7. Interface Qt
+## 8. Interface Qt
 
 L'interface affiche une **fenêtre de 120°** prise dans la vue 360°. On la fait tourner avec les flèches.
 
@@ -234,7 +328,7 @@ En haut, une échelle de cap indique où l'on regarde. À droite, une mini-carte
 
 ---
 
-## 8. Limite actuelle : les personnes sont trop petites
+## 9. Limite actuelle : les personnes sont trop petites
 
 Dans la vue 360°, les ouvriers (entre 13 et 41 m de la pelle) apparaissent **minuscules et flous**, même en zoomant.
 
@@ -256,7 +350,7 @@ Dans la vue 360°, les ouvriers (entre 13 et 41 m de la pelle) apparaissent **mi
 
 ---
 
-## 9. Téléopération
+## 10. Téléopération
 
 ```bash
 ros2 launch joystic teleop.launch.py
@@ -278,7 +372,7 @@ Chaque articulation **garde sa position** quand on relâche la touche.
 
 ---
 
-## 10. Aide-mémoire : toutes les commandes
+## 11. Aide-mémoire : toutes les commandes
 
 ### Dans chaque nouveau terminal
 ```bash
@@ -339,6 +433,28 @@ Dans RViz2 :
 - PointCloud2 sur `/excavator/lidar/obstacles_points`, avec Color Transformer = Intensity (une couleur par obstacle).
 Réglages dans `src/lidar/config/lidar.yaml` (méthode `plan` ou `grille`, marge au-dessus du sol, boîte de la tourelle).
 
+### Détection et classification IA (paquet lidar)
+```bash
+pip install torch --index-url https://download.pytorch.org/whl/cu128   # une fois (CUDA 12.8 pour les RTX 50xx)
+
+ros2 launch lidar lidar.launch.py              # sol + obstacles CLASSES par la forme (modele retenu)
+ros2 launch lidar lidar.launch.py ia:=true     # + PointPillars en parallele (/excavator/lidar/ia/...)
+```
+Dans RViz2 : **MarkerArray** sur `/excavator/lidar/obstacles_markers` (classes) ; avec `ia:=true`, **MarkerArray** sur `/excavator/lidar/ia/markers`.
+La classe de chaque obstacle est aussi dans `results[0]` des `Detection3D` de `/excavator/lidar/obstacles`.
+
+Refaire un dataset et les modèles :
+```bash
+# 1. dans vehicules.usda : trafic:verite_terrain = "./dataset/verite_terrain.jsonl" (deja regle), puis Play
+# 2. enregistrer pendant qu'on pilote la pelle :
+ros2 run lidar enregistrement_dataset.py --ros-args -p dossier_sortie:=~/pelle_ws/dataset/session_02
+# 3. classification par la forme (modele retenu) :
+python3 src/lidar/ia/dataset_formes.py         # -> dataset/formes.npz (toutes les sessions)
+python3 src/lidar/ia/entrainer_formes.py       # -> dataset/modeles/classif_formes.npz
+# 4. (optionnel) PointPillars :
+python3 src/lidar/ia/entrainer.py ~/pelle_ws/dataset/session_01 ~/pelle_ws/dataset/session_02
+```
+
 ### Positions calibrées des caméras (TF dans RViz2)
 ```bash
 ros2 launch calibration calibration_extrinseque.launch.py
@@ -387,14 +503,16 @@ PYTHONPATH=$LD LD_LIBRARY_PATH=$LD/bin:$LD ~/isaacsim-4.5/kit/python/bin/python3
 
 ---
 
-## 11. Contenu du dépôt
+## 12. Contenu du dépôt
 
 | Dossier | Contenu |
 |---|---|
 | `src/joystic/` | Paquet ROS 2 de téléopération au clavier (PyQt5) |
 | `src/calibration/` | Paquet ROS 2 : vues redressées (perspective, panorama, cylindrique), stabilisation IMU, TF calibrées |
 | `src/vue_360/` | Paquet ROS 2 : stitching des 4 caméras (`stitching_360.py`, `geometrie.py`, `profondeur.py`) et interface Qt (`interface_360.py`) |
-| `src/lidar/` | Paquet ROS 2 : traitement du lidar (nœuds `suppression_sol` et `detection_obstacles`) |
+| `src/lidar/` | Paquet ROS 2 : traitement du lidar (nœuds `suppression_sol`, `detection_obstacles` avec la classification par la forme, `detection_ia` (PointPillars), `enregistrement_dataset`) |
+| `src/lidar/ia/` | Fabrication des datasets et entraînement des modèles (PointPillars, classification par la forme) |
+| `dataset/` | Dataset lidar étiqueté de la simulation (boîtes, poses, vérité terrain) et modèles entraînés |
 | `src/vue_360/config/` | Réglages de la vue 360° (`vue_360.yaml`) et dimensions de la pelle (`pelle.yaml`) |
 | `calibration/` | Scripts de calibration (hors ROS), images et résultats |
 | `calibration/auto/` | Collecte automatique : script Isaac qui déplace la cible, nœud ROS 2 qui garde les meilleures images |
@@ -411,4 +529,5 @@ PYTHONPATH=$LD LD_LIBRARY_PATH=$LD/bin:$LD ~/isaacsim-4.5/kit/python/bin/python3
 2. Caméras inclinées vers le bas, pour voir le sol proche.
 3. **Fondu des coutures** et harmonisation des couleurs entre caméras.
 4. **Détection des personnes (YOLO)** sur chaque caméra redressée, avec la distance de chaque personne, affichée dans l'interface.
-5. Lidar : **suivi des obstacles** (numéro stable d'un tour à l'autre, vitesse), **zones de danger** autour du rayon de rotation, puis **fusion lidar + caméras** dans la vue 360°.
+5. Lidar : **suivi des obstacles** (numéro stable d'un tour à l'autre, vitesse), **classe filtrée dans le temps**, **zones de danger** autour du rayon de rotation, puis **fusion lidar + caméras** dans la vue 360°.
+6. Une deuxième session de dataset (véhicules et ouvriers plus proches, plus de poteaux et d'objets divers) pour renforcer la classe « engin ».

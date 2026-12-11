@@ -1,0 +1,18 @@
+{
+ "boites": [
+  "voiture",
+  "engin",
+  "personne",
+  "bras"
+ ],
+ "points": [
+  "autre",
+  "sol",
+  "voiture",
+  "engin",
+  "personne",
+  "bras"
+ ],
+ "format_labels": "x y z dx dy dz cap classe (repere lidar_ouster, cap autour de z)",
+ "format_points": "float32 x y z intensite"
+}

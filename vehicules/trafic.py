@@ -52,6 +52,11 @@ DEFAUTS = {
     "trafic:temps_blocage": 6.0,                    # s avant de changer de destination
     "trafic:cellule": 2.0,                          # m : grille du planificateur
     "trafic:graine": 0,                             # 0 = trajets differents a chaque Play
+    # verite terrain pour le dataset lidar (vide = desactive) : une ligne JSON par image,
+    # fichier relatif au dossier de la scene, vide a chaque Play
+    "trafic:verite_terrain": "",
+    "trafic:classes": ["engin", "voiture", "voiture"],   # classe de chaque vehicule (meme ordre)
+    "trafic:taille_personne": [0.7, 0.7, 1.85],          # boite d'un ouvrier (m) : longueur, largeur, hauteur
 }
 
 
@@ -112,6 +117,9 @@ class TraficVehicules(BehaviorScript):
 
     def on_stop(self):
         self.actif = False
+        if getattr(self, "f_verite", None):
+            self.f_verite.close()
+            self.f_verite = None
         for v in self.vehicules:          # retour a la place d'origine
             v.op_t.Set(v.t_origine)
             v.op_r.Set(v.r_origine)
@@ -173,6 +181,7 @@ class TraficVehicules(BehaviorScript):
             v.grille = self.grille_libre(v)
         for i, v in enumerate(self.vehicules):
             self.nouvelle_destination(i)
+        self.ouvrir_verite()
 
     def mesurer(self, p, chemin, bc):
         """Taille, avant/arriere et pivot du vehicule, mesures sur la scene."""
@@ -208,6 +217,7 @@ class TraficVehicules(BehaviorScript):
         taille = (mx - mn)[:2]
         L, W = (taille[0], taille[1]) if abs(f[0]) >= abs(f[1]) else (taille[1], taille[0])
         v.longueur, v.largeur = float(L), float(W)
+        v.hauteur = float(mx[2] - mn[2])
         v.rayon = v.largeur / 2
         v.demi_axe = max(v.longueur / 2 - v.rayon, 0.0)
         v.c = (mn + mx)[:2] / 2
@@ -240,13 +250,17 @@ class TraficVehicules(BehaviorScript):
             except Exception:
                 self.personnages = None
                 return []
-        res = []
+        res, poses = [], []
         for c in self.personnages:
             if c is None:
                 continue
             pos, rot = carb.Float3(0, 0, 0), carb.Float4(0, 0, 0, 0)
             c.get_world_transform(pos, rot)
             res.append(np.array([pos[0], pos[1]]))
+            # cap (quaternion x, y, z, w) pour la verite terrain
+            x, y, z, w = rot[0], rot[1], rot[2], rot[3]
+            poses.append((pos[0], pos[1], pos[2], math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))))
+        self.poses_ouvriers = poses
         return res
 
     def couts_ouvriers(self, stage):
@@ -542,6 +556,49 @@ class TraficVehicules(BehaviorScript):
             if v.bloque > self.param("trafic:temps_blocage"):
                 self.debut_recul(i, ouvriers)
             self.appliquer(v)
+        self.ecrire_verite()
+
+    # ------------------------------------------------------------------ verite terrain (dataset)
+    def ouvrir_verite(self):
+        self.f_verite, self.horloge = None, None
+        nom = self.param("trafic:verite_terrain")
+        if not nom:
+            return
+        import json, os
+        self._json = json
+        dossier = os.path.dirname(self.stage.GetRootLayer().realPath)
+        chemin = nom if os.path.isabs(nom) else os.path.normpath(os.path.join(dossier, nom))
+        os.makedirs(os.path.dirname(chemin), exist_ok=True)
+        self.f_verite = open(chemin, "w")
+        try:   # meme horloge que les messages ROS 2 (temps de simulation)
+            from isaacsim.core.nodes.bindings import _isaacsim_core_nodes
+            self.horloge = _isaacsim_core_nodes.acquire_interface()
+        except Exception as e:
+            carb.log_error(f"[trafic] horloge de simulation indisponible : {e}")
+        self.poses_ouvriers = []
+        self.n_lignes = 0
+        carb.log_warn(f"[trafic] verite terrain -> {chemin}")
+
+    def ecrire_verite(self):
+        if not getattr(self, "f_verite", None) or self.horloge is None:
+            return
+        classes = self.param("trafic:classes")
+        objets = []
+        for k, v in enumerate(self.vehicules):
+            objets.append({"nom": v.nom, "classe": classes[k] if k < len(classes) else "voiture",
+                           "centre": [float(v.c[0]), float(v.c[1]), v.hauteur / 2],
+                           "taille": [v.longueur, v.largeur, v.hauteur], "cap": float(v.th)})
+        L, W, H = self.param("trafic:taille_personne")
+        for k, (x, y, z, cap) in enumerate(self.poses_ouvriers):
+            objets.append({"nom": f"ouvrier_{k + 1}", "classe": "personne",
+                           "centre": [float(x), float(y), float(z) + H / 2],
+                           "taille": [L, W, H], "cap": float(cap)})
+        # "t" = temps monotone : c'est celui des messages ROS 2 (ReadSimulationTime, pas remis a 0 au Stop)
+        self.f_verite.write(self._json.dumps({"t": self.horloge.get_sim_time_monotonic(),
+                                              "t_play": self.horloge.get_sim_time(), "objets": objets}) + "\n")
+        self.n_lignes += 1
+        if self.n_lignes % 30 == 0:
+            self.f_verite.flush()
 
     # ------------------------------------------------------------------ deblocage
     def debut_recul(self, i, ouvriers):

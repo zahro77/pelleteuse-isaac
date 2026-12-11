@@ -33,6 +33,16 @@ suppression_sol:
     taille_cellule: 1.0      # m
     montee_max_cellule: 0.5  # m : une cellule ne peut pas declarer un sol plus haut que plan + montee_max
 
+    # --- Points fantomes (reflets du lidar sur le toit de la tourelle) ---
+    # Un reflet = lignes isolees d'un seul anneau ; un vrai objet touche plusieurs anneaux voisins.
+    # Valide sur le dataset : 79 % des fantomes enleves, 178/178 objets toujours visibles.
+    filtre_fantomes: true
+    anneaux_lidar: 128
+    champ_vertical_deg: 90.0
+    fantomes_k_rayon: 2.5     # rayon = k x ecart entre anneaux a cette portee (plus grand = plus prudent)
+    fantomes_rayon_min: 0.4   # m
+    fantomes_voisins: 16
+
 # Parametres du noeud detection_obstacles : nuage sans sol -> obstacles (DBSCAN + enveloppes convexes).
 detection_obstacles:
   ros__parameters:
@@ -60,3 +70,31 @@ detection_obstacles:
     min_points_coeur: 3                     # voisins (lui compris) pour etre un point coeur
     min_points_obstacle: 4                  # taille minimale d'un obstacle (en voxels)
     max_points: 20000                       # au-dela : voxel double pour cette trame (temps de calcul)
+
+    # --- Classification par FORME de l'enveloppe convexe (petit reseau de neurones, scripts/formes.py) ---
+    # Dataset : python3 src/lidar/ia/dataset_formes.py ; entrainement : python3 src/lidar/ia/entrainer_formes.py
+    classifieur: ~/pelle_ws/dataset/modeles/classif_formes.npz   # "" = desactivee
+    seuil_classe: 0.6                       # probabilite mini, sinon l'obstacle reste "obstacle"
+
+# IA : PointPillars. Par defaut NOTRE modele, entraine sur le dataset de la simulation
+# (src/lidar/ia/entrainer.py) : voiture, engin, personne, bras, a 360 deg.
+# chemin_poids: kitti -> poids KITTI d'Open3D-ML (pieton, cycliste, voiture ; 4 passes tournees)
+#   ros2 launch lidar lidar.launch.py ia:=true
+detection_ia:
+  ros__parameters:
+    topic_entree: /excavator/lidar/points_sans_sol
+    topic_sol: /excavator/lidar/sol
+    prefixe_sortie: /excavator/lidar/ia
+    repere_capteur: lidar_ouster
+    chemin_poids: ~/pelle_ws/dataset/modeles/pointpillars_pelle.pth
+    peripherique: auto                  # auto / cuda / cpu
+    seuil_score: 0.4                    # score mini d'une detection
+    seuil_score_classes: [0.0]          # un seuil par classe du modele (meme ordre), sinon seuil_score
+    portee_max: 75.0                    # m a l'axe de la tourelle
+    # reglages du mode KITTI seulement
+    intensite: 0.3
+    z_sol: -1.86
+    z_sol_auto: true
+    passes: 4
+    exclusion_pelle: true               # ignore avec notre modele (il doit voir le bras)
+    marge_pelle: 0.30
