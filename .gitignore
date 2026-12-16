@@ -40,3 +40,10 @@ __pycache__/
 /dataset/session_*/points/
 /dataset/session_*/etiquettes_points/
 /dataset/*.log
+
+# Dataset camera : on garde les images d'origine etiquetees, les courbes et le rapport d'entrainement ;
+# pas le dataset augmente (~490 Mo, refait par src/vue_360/ia/augmenter_dataset.py) ni le doublon des poids
+/dataset/camera/yolo/
+/dataset/camera/*.log
+/dataset/camera/entrainement/entrainement.log
+/dataset/camera/entrainement/yolo11m_pelle/weights/

@@ -10,10 +10,14 @@ install(PROGRAMS
   scripts/mesurer_pelle.py
   scripts/profondeur.py
   scripts/interface_360.py
+  scripts/projection_lidar_camera.py
+  scripts/detection_yolo.py
+  scripts/enregistrement_dataset_camera.py
+  scripts/filtres_image.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
-install(DIRECTORY launch config masques
+install(DIRECTORY launch config masques ia
   DESTINATION share/${PROJECT_NAME}
 )
 

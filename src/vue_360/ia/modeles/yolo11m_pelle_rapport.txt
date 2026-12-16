@@ -1,0 +1,16 @@
+AVANT : YOLO11m COCO d'origine, sans entrainement
+  classe               precision  rappel  mAP50 mAP50-95
+  personne (person)        52.4%   16.7%  17.4%     2.1%
+  voiture (car)            85.1%   51.8%  68.2%    34.9%
+  engin (truck)             0.0%    0.0%   4.0%     2.4%
+  moyenne                  45.8%   22.8%  29.9%    13.1%
+
+APRES : YOLO11m affine sur la simulation (meilleur modele)
+  classe               precision  rappel  mAP50 mAP50-95
+  personne (person)        73.7%   43.6%  55.7%    33.0%
+  voiture (car)            95.8%   97.7%  99.8%    86.8%
+  engin (truck)            99.5%   90.0%  93.4%    69.7%
+  moyenne                  89.7%   77.1%  83.0%    63.1%
+
+validation : 60 images d'origine (non augmentees)
+-> /home/zahreddine/pelle_ws/src/vue_360/ia/modeles/yolo11m_pelle.pt

@@ -1,0 +1,10 @@
+{
+ "classes": [
+  "personne",
+  "voiture",
+  "engin"
+ ],
+ "camera": "avant_gauche",
+ "format_labels": "YOLO : classe cx cy l h (normalises par la taille de l'image)",
+ "image": "fisheye brute, calibration : src/calibration/config/intrinseque/avant_gauche_omnidir.yaml"
+}

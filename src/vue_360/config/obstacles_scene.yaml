@@ -1,0 +1,9 @@
+# Obstacles FIXES de la scene Isaac (pelleteuse.usd), boites alignees sur les axes du monde (m).
+# Ils ne sont pas dans la verite terrain (vehicules/trafic.py) : le noeud enregistrement_dataset_camera
+# s'en sert seulement pour savoir si un vehicule ou un ouvrier est CACHE derriere eux.
+# Releve avec pxr (UsdGeom.BBoxCache, ComputeWorldBound) sur /World/* : a refaire si la scene change.
+obstacles:
+  Cylinder:  {min: [-14.5, -38.6, 0.0], max: [-12.5, -37.6, 10.0]}
+  Cube:      {min: [-27.0,  23.6, 0.0], max: [-26.0,  28.6,  5.5]}
+  Sphere:    {min: [ 47.9,   8.0, 0.0], max: [ 52.9,  13.0,  4.5]}
+  Sphere_01: {min: [ 16.1,  31.0, 0.0], max: [ 18.1,  34.0,  8.0]}

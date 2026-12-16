@@ -1,0 +1,9 @@
+Filtres avant YOLO (modele yolo11m_pelle.pt), 60 images de validation
+filtre            pers. rappel pers. mAP50 pers. conf. voit. mAP50 engin mAP50 mAP50 moy    temps
+aucun                    42.3%       55.1%       69.0%       99.8%       93.4%     82.8%    0.0ms
+median3                  39.7%       54.1%       66.2%       98.8%       94.1%     82.3%    0.3ms
+median5                  33.1%       51.9%       70.2%       99.5%       93.8%     81.8%    2.3ms
+bilateral                43.6%       54.9%       67.7%       99.8%       93.5%     82.7%    3.8ms
+median_bilateral         34.1%       53.6%       68.5%       99.6%       94.0%     82.4%    4.4ms
+nlm                      39.1%       53.3%       71.3%       99.2%       92.2%     81.6%  489.3ms
+median_net               47.4%       55.5%       65.4%       99.8%       94.0%     83.1%    2.1ms

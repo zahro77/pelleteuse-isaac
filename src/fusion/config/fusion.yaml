@@ -1,0 +1,45 @@
+# Fusion tardive camera + lidar (noeud fusion_objets, paquet fusion)
+fusion_objets:
+  ros__parameters:
+    camera: avant_gauche
+    fond_image: brut                # image de controle sur : brut (image_raw) ou yolo (avec les boites YOLO)
+    distance_couleur_max: 60.0      # m : points lidar rouges pres, bleus a cette distance
+    taille_point: 2
+    topic_lidar: /excavator/lidar/obstacles
+    topic_lidar_points: /excavator/lidar/obstacles_points
+    prefixe_camera: /excavator/cameras        # -> <camera>/yolo/detections et yolo/image
+    prefixe_sortie: /excavator/fusion         # -> objets, markers, image
+    repere_monde: world
+
+    # --- Synchronisation (temps de simulation) ---
+    sync_slop: 0.06                 # s : ecart max entre le tour lidar et l'image YOLO
+    attente_camera: 1.5             # s (murales) : un tour lidar attend la detection YOLO au plus
+    camera_timeout: 4.0             # s (murales) sans YOLO -> mode degrade : lidar seul
+
+    # --- Association camera <-> lidar dans l'image : gating puis algorithme hongrois ---
+    iou_min: 0.1                    # IoU mini entre la boite YOLO et l'obstacle lidar projete
+    ratio_hauteur_max: 3.0          # rapport des hauteurs des deux boites (porte de taille)
+    points_min: 3                   # points lidar projetes dans l'image pour tenter l'association
+
+    # --- Mesures ---
+    sigma_lidar: 0.3                # m (+ un quart de la taille de l'obstacle)
+    sigma_camera_lateral: 0.5       # m (+ 1 % de la distance)
+    sigma_camera_profondeur: 0.10   # fraction de la distance (camera seule : pied de boite sur le sol)
+    sigma_camera_angle_deg: 0.5     # deg : erreur d'angle du pied de boite -> sigma profondeur = d^2 * angle / h
+    recouvrement_azimut: 0.5        # 2e passe (meme azimut) : part de la largeur YOLO couverte par l'obstacle lidar
+    ratio_distance_max: 2.0         # 2e passe : distance camera (pied au sol) / distance lidar dans [1/2, 2]
+    camera_distance_max: 80.0       # m
+    mono_facteur: 0.7               # confiance d'un objet vu par un seul capteur
+
+    # --- Suivi UKF + IMM : etat [x, y, v, cap, omega], modeles CV et CT sans acceleration ---
+    sigma_a: 2.0                    # m/s2 : bruit d'acceleration
+    sigma_w_cv: 0.01                # rad/s2 : vitesse de rotation (CV : ligne droite)
+    sigma_w_ct: 0.3                 # rad/s2 : vitesse de rotation (CT : virage)
+    transition: [0.97, 0.03, 0.03, 0.97]   # P(CV->CV), P(CV->CT), P(CT->CV), P(CT->CT)
+    mu0: [0.8, 0.2]                 # probabilites initiales CV, CT
+    v0: 8.0                         # m/s : incertitude initiale de la vitesse
+    w0: 0.5                         # rad/s : incertitude initiale de omega
+    porte_chi2: 9.21                # porte de Mahalanobis, chi2 2 ddl a 99 %
+    confirmation: 3                 # mesures avant de publier une piste
+    oubli: 1.0                      # s (simulation) sans mesure -> piste supprimee
+    lissage_classe: 0.3             # poids de la nouvelle mesure dans les probabilites de classe

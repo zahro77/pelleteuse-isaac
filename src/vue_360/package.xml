@@ -21,6 +21,10 @@
   <exec_depend>ament_index_python</exec_depend>
   <exec_depend>calibration</exec_depend>
   <exec_depend>tf2_msgs</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
+  <exec_depend>sensor_msgs_py</exec_depend>
+  <exec_depend>vision_msgs</exec_depend>
+  <!-- detection_yolo : ultralytics + torch (pip, voir README) -->
 
   <export>
     <build_type>ament_cmake</build_type>
